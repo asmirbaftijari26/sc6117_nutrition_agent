@@ -5,12 +5,13 @@ from __future__ import annotations
 import html
 from datetime import date, timedelta
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
 from agent import config
 from agent.coach import Coach
-from agent.models import ALLERGENS, DIETS, WEEKDAYS, Profile, SetLog
+from agent.models import ALLERGENS, DIETS, WEEKDAYS, Prescription, Profile, SetLog
 from agent.nutrition.estimator import MealPipeline
 from agent.nutrition.food_db import PORTION_FACTORS, load_db
 from agent.nutrition.hpb import HPBClient, attribution
@@ -22,15 +23,13 @@ from agent.safety import screen
 from agent.storage import UserStore
 from agent.targets import week_targets
 from agent.training.constraints import check_training_plan
-from agent.training.exercises import EQUIPMENT
-from agent.training.planner import generate_plan
+from agent.training.exercises import EQUIPMENT, load_exercises
+from agent.training.planner import TIMED, generate_plan
 from agent.training.progression import (
     gap_factor, missed_sessions, next_session, recommend, reschedule_missed, sessions_for,
 )
 
 st.set_page_config(page_title="Eat & Lift lah - nutrition and training coach", page_icon="💪", layout="wide")
-st.title("Eat & Lift lah")
-st.caption("Your nutrition & training coach for Singapore food")
 st.sidebar.markdown("## 💪 Eat & Lift lah")
 
 # --------------------------------------------------------------------------- state
@@ -110,7 +109,7 @@ TRAIN_CSS = """<style>
 .el-card,.el-day{border:1px solid rgba(128,128,128,.35);border-radius:.6rem;padding:.65rem .8rem}
 .el-day{min-height:7.2rem}
 .el-rest{opacity:.6;border-style:dashed}
-.el-today{border-color:#ff4b4b;box-shadow:inset 0 0 0 1px #ff4b4b}
+.el-today{border-color:#4E634E;box-shadow:inset 0 0 0 1px #4E634E}
 .el-value{font-weight:600;font-size:1.05rem;margin:.15rem 0}
 .el-date{font-size:.85rem;margin-bottom:.4rem}
 .el-name{font-weight:600;margin-bottom:.3rem}
@@ -121,7 +120,7 @@ TRAIN_CSS = """<style>
 .el-full{background:rgba(128,61,245,.18);color:#8f5cf7}
 .el-done{background:rgba(33,195,84,.18);color:#21c354}
 .el-missed{background:rgba(255,43,43,.16);color:#ff4b4b}
-.el-now{background:rgba(255,75,75,.16);color:#ff4b4b}
+.el-now{background:rgba(78,99,78,.16);color:#4E634E}
 </style>"""
 
 
@@ -129,16 +128,31 @@ def esc(text) -> str:
     return html.escape(str(text))
 
 
-tab_log, tab_day, tab_train, tab_plan, tab_chat = st.tabs(
-    ["Log a meal", "Today & week", "Training", "Meal plan", "Coach chat"])
+# --------------------------------------------------------------------------- "+": log a meal or a training
+PLUS_CSS = """<style>
+[data-testid="stSidebar"] [data-testid="stMultiSelectTagsContainer"] span{color:#1B261B}  /* chips are light green there */
+.st-key-plus button{width:3.4rem;height:3.4rem;min-height:3.4rem;border-radius:50%;padding:0;font-size:2rem;
+  line-height:1;background:#4E634E;color:#fff;border:none;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.st-key-plus button:hover,.st-key-plus button:focus{background:#3d4f3d;color:#fff}
+.st-key-plus button div[aria-hidden="true"],.st-key-plus button svg{display:none}  /* popover arrow + its slot */
+.st-key-plus button{position:relative}
+.st-key-plus button>div{position:absolute;inset:0;margin:0;padding:0;display:flex;align-items:center;justify-content:center}
+.st-key-plus button>div *{margin:0;padding:0}
+.st-key-plus button p{font-size:2.2rem;font-weight:300;line-height:1;margin:0}
+</style>"""
 
-# --------------------------------------------------------------------------- log a meal
-with tab_log:
-    st.subheader("What did you eat?")
-    mode = st.radio("Input", ["Photo", "Describe it", "Packaged food (label / barcode)"], horizontal=True)
-    meal = st.selectbox("Meal", ["breakfast", "lunch", "dinner", "snack"], index=1)
+
+def flash(kind: str, text: str) -> None:
+    """Message shown at the top of the page after a dialog closes."""
+    st.session_state.setdefault("flash", []).append((kind, text))
+
+
+@st.dialog("Log a meal", width="large")
+def meal_dialog() -> None:
+    mode = st.radio("Input", key="m_mode", options=["Photo", "Describe it", "Packaged food (label / barcode)"], horizontal=True)
+    meal = st.selectbox("Meal", ["breakfast", "lunch", "dinner", "snack"], index=1, key="m_meal")
     if mode == "Photo":
-        img = st.file_uploader("Meal photo", type=["jpg", "jpeg", "png", "webp"])
+        img = st.file_uploader("Meal photo", type=["jpg", "jpeg", "png", "webp"], key="m_img")
         hint = st.text_input("Optional hint (e.g. 'from the stall at Maxwell')")
         if st.button("Analyse photo", disabled=img is None or llm is None):
             st.session_state.est = pipeline.analyse(text=hint or None, image=img.getvalue())
@@ -165,8 +179,11 @@ with tab_log:
     if est is not None:
         st.markdown("**Draft estimate** (from the database - confirm below)")
         st.text(est.summary())
+        for it in est.items:
+            for w_ in it.allergen_warnings:
+                st.error(w_)
         answers: dict[int, dict] = {}
-        with st.form("confirm"):
+        with st.form("m_confirm"):
             for i, it in enumerate(est.items):
                 st.markdown(f"**{it.label}**")
                 a: dict = {}
@@ -204,26 +221,96 @@ with tab_log:
                     store.add_food(e)
                 store.save()
                 st.session_state.est = None
-                st.success(f"Logged {len(entries)} item(s):\n\n" + final.summary())
+                flash("success", f"Logged {len(entries)} item(s) for {meal}:\n\n" + final.summary())
                 for it in final.items:
                     for w in it.allergen_warnings:
-                        st.error(w)
+                        flash("error", w)
+                st.rerun()  # closes the dialog; the journal shows the new entries
 
-    st.divider()
-    st.markdown("**Correct a logged meal** - the agent remembers it next time.")
-    todays = store.food_on(today)
-    if todays:
-        entry = st.selectbox("Entry", todays, format_func=lambda e: f"{e.meal}: {e.description} ({e.macros.kcal:.0f} kcal)")
-        c1, c2, c3 = st.columns(3)
-        actual = c1.number_input("Actual calories (if you know)", 0.0, 5000.0, 0.0)
-        if c2.button("Save correction") and actual > 0:
-            Coach(store, None, lambda: today, hpb=None).t_correct_meal(entry.id, actual_kcal=actual)
-            st.success("Correction saved")
-            st.rerun()
-        if c3.button("Delete entry"):
-            store.remove_food(entry.id)
-            st.rerun()
 
+
+def training_prescriptions() -> tuple[list[str], dict]:
+    """Exercises to offer (next session's first) and their prescriptions; the whole library without a plan."""
+    plan, log = store.state.plan, store.state.training_log
+    n = next_session(plan, log, today) if plan else {"session": None}
+    sessions = ([n["session"]] if n["session"] else [])
+    if plan:
+        sessions += (plan.week_for(today) or plan.weeks[0]).sessions + [s_ for w in plan.weeks for s_ in w.sessions]
+    rx: dict = {}
+    for s_ in sessions:
+        for p_ in s_.exercises:
+            rx.setdefault(p_.exercise, p_)
+    if not rx:
+        for e in load_exercises():
+            rx[e.name] = Prescription(exercise=e.name, pattern=e.pattern, equipment=list(e.equipment), sets=3,
+                                      rep_min=20 if e.name in TIMED else 8, rep_max=45 if e.name in TIMED else 12,
+                                      rpe=7, increment_kg=e.increment_kg, unit="s" if e.name in TIMED else "reps")
+    first = [p_.exercise for p_ in n["session"].exercises] if n["session"] else []
+    return first + sorted(set(rx) - set(first)), rx | {"_next": n}
+
+
+@st.dialog("Log a training", width="large")
+def training_dialog() -> None:
+    log = store.state.training_log
+    names, rx = training_prescriptions()
+    n = rx.pop("_next")
+    if n["session"]:
+        st.caption(f"Next planned: **{n['session'].name}** ({n['date']:%a %d %b}); its exercises are listed first.")
+    elif store.state.plan is None:
+        st.caption("No training plan yet, so every exercise is listed. Create a plan in the Training tab to get "
+                   "suggested weights.")
+    gap, _ = gap_factor(log, today)
+    c = st.columns([3, 2])
+    ex = c[0].selectbox("Exercise", names, key="t_ex")
+    day = c[1].date_input("Date", today, max_value=today, key="t_day")
+    p = rx[ex]
+    r = recommend(p, log, gap)
+    c = st.columns(4)
+    n_sets = c[0].number_input("Sets", 1, 10, p.sets, key=f"t_sets_{ex}")
+    wt = c[1].number_input("Weight (kg)", 0.0, 500.0, float(r.next_weight_kg or 0.0), step=0.5, key=f"t_wt_{ex}",
+                           help="0 for bodyweight exercises.")
+    reps = c[2].number_input("Seconds per set" if p.unit == "s" else "Reps per set", 1, 300 if p.unit == "s" else 50,
+                             p.rep_max if p.unit == "s" else p.rep_min, key=f"t_reps_{ex}")
+    rpe_in = c[3].number_input("RPE (optional)", 0.0, 10.0, 0.0, step=0.5, key=f"t_rpe_{ex}")
+    note = st.text_input("Note: any pain? Tell us here and the load won't go up", key=f"t_note_{ex}")
+    st.caption(r.reason)
+    c = st.columns([1, 1, 3])
+    if c[0].button("Log sets", type="primary", key="t_log"):
+        store.add_sets([SetLog(day=day, exercise=ex, weight_kg=wt, reps=int(reps), rpe=rpe_in or None, note=note)
+                        for _ in range(int(n_sets))])
+        st.session_state.setdefault("t_done", []).append(
+            f"{int(n_sets)} × {int(reps)}{' s' if p.unit == 's' else ''} {ex}" + (f" at {wt:g} kg" if wt else ""))
+        check = screen(note)
+        if check.flags:
+            flash("error", check.message)
+    if st.session_state.get("t_done"):
+        st.success("Logged: " + "; ".join(st.session_state["t_done"]) + ". Pick the next exercise, or finish.")
+    if c[1].button("Done", key="t_finish"):
+        done = st.session_state.pop("t_done", [])
+        if done:
+            flash("success", f"Training logged for {day:%a %d %b}: " + "; ".join(done))
+        st.rerun()
+
+
+st.markdown(PLUS_CSS, unsafe_allow_html=True)
+with st.container(key="plus"):
+    with st.popover("+", help="Log a meal or a training", key="plus_menu", on_change="rerun"):
+        # picking one closes the menu and opens that dialog
+        st.button("🍜  Log a meal", key="open_meal", width="stretch",
+                  on_click=lambda: st.session_state.update(dialog="meal", plus_menu=False))
+        st.button("🏋️  Log a training", key="open_train", width="stretch",
+                  on_click=lambda: st.session_state.update(dialog="train", plus_menu=False))
+for kind, text in st.session_state.pop("flash", []):
+    getattr(st, kind)(text)
+_dialog = st.session_state.pop("dialog", None)
+if _dialog == "meal":
+    meal_dialog()
+elif _dialog == "train":
+    training_dialog()
+
+tab_day, tab_train, tab_plan, tab_chat = st.tabs(["My journal", "Training", "Meal plan", "Coach chat"])
+
+# --------------------------------------------------------------------------- log a meal
 # --------------------------------------------------------------------------- today & week
 with tab_day:
     plan = store.state.plan
@@ -244,16 +331,71 @@ with tab_day:
                                    for e in s.entries]), hide_index=True)
     for n in s.targets.notes:
         st.warning(n)
+    todays_sets = [x for x in store.state.training_log if x.day == today]
+    if todays_sets:
+        by_ex: dict = {}
+        for x in todays_sets:
+            by_ex.setdefault(x.exercise, []).append(x)
+        st.markdown("**Training today:** " + "; ".join(
+            f"{name} {len(v)} × " + "/".join(str(x.reps) for x in v) + (" s" if name in TIMED else "") + (f" at {max(x.weight_kg for x in v):g} kg"
+                                                                         if max(x.weight_kg for x in v) else "")
+            for name, v in by_ex.items()))
+    if s.entries:
+        with st.expander("Correct or delete a meal (the agent remembers corrections)"):
+            entry = st.selectbox("Entry", s.entries, key="j_entry",
+                                 format_func=lambda e: f"{e.meal}: {e.description} ({e.macros.kcal:.0f} kcal)")
+            c1, c2, c3 = st.columns(3)
+            actual = c1.number_input("Actual calories (if you know)", 0.0, 5000.0, 0.0, key="j_actual")
+            if c2.button("Save correction", key="j_save") and actual > 0:
+                Coach(store, None, lambda: today, hpb=None).t_correct_meal(entry.id, actual_kcal=actual)
+                flash("success", "Correction saved; next time this dish is estimated closer to it.")
+                st.rerun()
+            if c3.button("Delete entry", key="j_delete"):
+                store.remove_food(entry.id)
+                st.rerun()
+    if not s.entries and not todays_sets:
+        st.info("Nothing logged today yet. Tap **+** at the top to log a meal or a training.")
 
     st.subheader("Last 7 days")
     w = week_summary(store.state.food_log, store.profile, today, plan)
-    df = pd.DataFrame([{"day": d.day.strftime("%a %d"), "eaten kcal": d.eaten.kcal, "target kcal": d.targets.kcal,
-                        "protein g": d.eaten.protein_g, "protein target": d.targets.protein_g,
-                        "type": d.targets.day_type} for d in w["days"]]).set_index("day")
-    st.bar_chart(df[["eaten kcal", "target kcal"]], stack=False)
-    st.dataframe(df)
-    st.caption(f"Days logged: {w['days_logged']} - within 10% of calorie target: {w['days_within_10pct_kcal']} - "
-               f"protein target hit: {w['days_protein_hit']}")
+    kinds = {"rest": "Rest day", "training": "Training day", "leg_day": "Leg day"}
+    wdf = pd.DataFrame([{
+        "day": "Today" if d.day == today else d.day.strftime("%a %d"),
+        "type": "Rest day" if d.targets.day_type == "rest" else "Training day",
+        "detail": kinds.get(d.targets.day_type, d.targets.day_type) + (f" ({d.targets.session})" if d.targets.session else ""),
+        "kcal": round(d.eaten.kcal), "kcal_target": d.targets.kcal,
+        "protein": round(d.eaten.protein_g), "protein_target": d.targets.protein_g,
+        "logged": "yes" if d.entries else "nothing logged"} for d in w["days"]])
+    dark = getattr(getattr(st.context, "theme", None), "type", None) == "dark"
+    # Validated pair (OKLab dE >= 15 normal, >= 8 under CVD; >= 3:1 on the surface): blue = training, gray = rest.
+    ink = "#efefef" if dark else "#191919"
+    colours = alt.Scale(domain=["Training day", "Rest day", "Target"],
+                        range=["#338ced" if dark else "#257de0", "#6e6e6e" if dark else "#8c8c8c", ink])
+
+    def day_chart(value: str, target: str, unit: str) -> alt.LayerChart:
+        tip = [alt.Tooltip("day:N", title="Day"), alt.Tooltip("detail:N", title="Type"),
+               alt.Tooltip(f"{value}:Q", title=f"Eaten ({unit})"), alt.Tooltip(f"{target}:Q", title=f"Target ({unit})"),
+               alt.Tooltip("logged:N", title="Logged")]
+        base = alt.Chart(wdf).encode(x=alt.X("day:N", sort=list(wdf["day"]), title=None,
+                                             axis=alt.Axis(labelAngle=0, ticks=False, domain=False)))
+        bars = base.mark_bar(width={"band": 0.6}, cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
+            y=alt.Y(f"{value}:Q", title=unit, axis=alt.Axis(grid=True, gridOpacity=0.15, domain=False, ticks=False)),
+            color=alt.Color("type:N", scale=colours, legend=alt.Legend(title=None, orient="top", direction="horizontal")),
+            tooltip=tip)
+        ticks = base.mark_tick(thickness=2, size=34).encode(y=f"{target}:Q", color=alt.ColorDatum("Target"), tooltip=tip)
+        return (bars + ticks).properties(height=260)
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("**Calories (kcal)**")
+        st.altair_chart(day_chart("kcal", "kcal_target", "kcal"), width="stretch")
+    with c2:
+        st.markdown("**Protein (g)**")
+        st.altair_chart(day_chart("protein", "protein_target", "g"), width="stretch")
+    st.caption("Bars show what you ate; the line is that day's target (training days get more calories, "
+               "leg days more protein). Hover a bar for the numbers.")
+    st.caption(f"Days logged: {w['days_logged']} of 7 · within 10 % of the calorie target: "
+               f"{w['days_within_10pct_kcal']} · protein target hit: {w['days_protein_hit']}")
 
 # --------------------------------------------------------------------------- training
 with tab_train:
@@ -395,35 +537,8 @@ with tab_train:
                 st.info(reschedule_missed(plan, m, today))
                 store.save()
 
-        # ---- logging
-        st.markdown("#### Log sets")
-        first = [p.exercise for p in (n["session"].exercises if n["session"] else [])]
-        all_ex = first + sorted({p.exercise for w in plan.weeks for s in w.sessions for p in s.exercises} - set(first))
-        rx = {}  # prescription per exercise: next session first, then this week, then anything in the plan
-        for s_ in ([n["session"]] if n["session"] else []) + cur_wk.sessions + [s_ for w in plan.weeks for s_ in w.sessions]:
-            for p_ in s_.exercises:
-                rx.setdefault(p_.exercise, p_)
-        c = st.columns([3, 2])
-        ex = c[0].selectbox("Exercise", all_ex, help="Exercises of your next session come first.")
-        day = c[1].date_input("Date", today, max_value=today)
-        p = rx[ex]
-        r = recommend(p, log, gap)
-        c = st.columns(4)
-        n_sets = c[0].number_input("Sets", 1, 10, p.sets, key=f"sets_{ex}")
-        wt = c[1].number_input("Weight (kg)", 0.0, 500.0, float(r.next_weight_kg or 0.0), step=0.5, key=f"wt_{ex}",
-                               help="0 for bodyweight exercises.")
-        reps = c[2].number_input("Seconds per set" if p.unit == "s" else "Reps per set", 1, 300 if p.unit == "s" else 50,
-                                 p.rep_max if p.unit == "s" else p.rep_min, key=f"reps_{ex}")
-        rpe_in = c[3].number_input("RPE (optional)", 0.0, 10.0, 0.0, step=0.5, key=f"rpe_{ex}")
-        note = st.text_input("Note: any pain? Tell us here and the load won't go up", key=f"note_{ex}")
-        if st.button("Log sets", type="primary"):
-            store.add_sets([SetLog(day=day, exercise=ex, weight_kg=wt, reps=int(reps), rpe=rpe_in or None, note=note)
-                            for _ in range(int(n_sets))])
-            check = screen(note)
-            if check.flags:
-                st.error(check.message)
-            st.success(f"Logged {int(n_sets)} × {int(reps)}{' s' if p.unit == 's' else ''} {ex}"
-                       + (f" at {wt:g} kg" if wt else "") + f" on {day:%d %b}.")
+        st.button("➕  Log sets", type="primary", key="train_log_btn",
+                  on_click=lambda: st.session_state.update(dialog="train"))
 
         if log:
             with st.expander("Training history"):

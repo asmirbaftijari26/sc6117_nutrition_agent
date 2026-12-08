@@ -9,7 +9,7 @@ uv sync
 copy .env.example .env       # then put your OpenAI key in .env
 uv run streamlit run app.py  # full app
 uv run python main.py        # terminal chat
-uv run pytest                # 99 tests, no API or network needed
+uv run pytest                # 100 tests, no API or network needed
 ```
 
 Without a key, these still work: text meal logging (offline parser), packaged-label logging from typed values, training plans, progression, rule-based meal plans and dashboards. Photo recognition, reading a label from a photo, AI meal plans, the chat coach and the model-only baselines need `OPENAI_API_KEY`. Set `OPENAI_MODEL` to change the model (default `gpt-4o-mini`; it must support image input and structured outputs).
@@ -127,6 +127,6 @@ agent/
 data/   food_db.csv  addons.csv  groceries.csv  recipes.json  exercises.csv
         hpb_mapping.csv  hpb_sync_report.csv  hpb_meta.json   (users/ and hpb_cache/ are git-ignored)
 eval/   meals.jsonl  macro_eval.py  plan_eval.py  photos/
-tests/  99 tests, run offline (HPB and the model are faked)
+tests/  100 tests, run offline (HPB and the model are faked)
 app.py (Streamlit)   main.py (CLI chat)
 ```

@@ -1,2 +1,17 @@
 [browser]
 gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#4E634E"             # buttons, sliders, active tab, links
+backgroundColor = "#F2FFF2"          # page
+secondaryBackgroundColor = "#DCEFDB" # side panel, inputs, expanders
+textColor = "#1B261B"
+
+[theme.sidebar]
+backgroundColor = "#4E634E"          # side panel
+secondaryBackgroundColor = "#3E503E" # inputs and expanders in it
+textColor = "#F2FFF2"
+primaryColor = "#C8F0C2"             # sliders, focus rings
+linkColor = "#C8F0C2"
+borderColor = "#6F866F"
