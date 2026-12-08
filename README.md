@@ -9,7 +9,7 @@ uv sync
 copy .env.example .env       # then put your OpenAI key in .env
 uv run streamlit run app.py  # full app
 uv run python main.py        # terminal chat
-uv run pytest                # 100 tests, no API or network needed
+uv run pytest                # 102 tests, no API or network needed
 ```
 
 Without a key, these still work: text meal logging (offline parser), packaged-label logging from typed values, training plans, progression, rule-based meal plans and dashboards. Photo recognition, reading a label from a photo, AI meal plans, the chat coach and the model-only baselines need `OPENAI_API_KEY`. Set `OPENAI_MODEL` to change the model (default `gpt-4o-mini`; it must support image input and structured outputs).
@@ -19,12 +19,12 @@ Without a key, these still work: text meal logging (offline parser), packaged-la
 The model never gives the calories. The work is split into steps (`agent/nutrition/estimator.py`):
 
 1. **Recognise** (`recognition.py`). The vision model names the dish, its parts, the portion (small, regular, large or extra large), the count, and any visible extras. It maps the dish to a database id. It outputs no numbers.
-2. **Look up** (`food_db.py`). `data/food_db.csv` gives kcal and macros per standard serving for about 75 Singapore dishes, drinks and kueh, synced from HPB's SG FoodID (see below). `data/addons.csv` covers extras such as egg, extra rice, less gravy and siew dai. If a dish isn't in the table, the agent searches SG FoodID live, keeps a confident match for next time, and only then falls back to a flagged model guess.
-3. **Portion question.** The agent asks at most 3 quick questions ("Regular or large?", "With egg?"). The model's guesses are filled in as defaults.
+2. **Look up** (`food_db.py`). `data/food_db.csv` gives kcal and macros per standard serving for about 75 Singapore dishes, drinks and kueh, synced from HPB's SG FoodID (see below). `data/addons.csv` covers extras such as egg, extra rice, less gravy and siew dai. If a dish isn't in the table, the agent searches SG FoodID live, keeps a confident match for next time. If HPB doesn't have it either, the agent asks the user for the calories (from the stall's sign or the packaging) instead of letting the model guess; nothing is logged until they answer.
+3. **Portion question.** The agent asks at most 3 quick questions ("Regular or large?", "Did it come with an egg?"), shown word for word on the confirm screen and in the chat. The model's guesses from the photo are filled in as defaults. The user can also pick a different dish there if the recognition was wrong.
 4. **Packaged food.** Values come from the nutrition label: a photo read by the model as a transcription, or typed in. They can also come from a barcode lookup on Open Food Facts, which is cached per user. Packaged food is never estimated.
-5. **Memory** (`Memory` in `models.py`). If the user gives the same answer twice, it becomes their "usual" order, and next time they get one "Same as usual?" question. Corrections to calories teach a personal factor for each dish. Corrections to the dish name ("that was duck rice") are remembered too.
+5. **Memory** (`Memory` in `models.py`). If the user gives the same answer twice, it becomes their "usual" order, and next time they get one "Same as usual?" question. Corrections to calories teach a personal factor for each dish. Corrections to the dish name ("that was duck rice") are remembered too, whether made before logging or later from My journal.
 
-Every estimate has an uncertainty range of about ±1 SD. It combines the variation within each dish (`cv` column) with how uncertain the portion is: ±20 % when guessed, ±8 % after the user confirms it. Dishes found by the live HPB lookup get ±25 % and a note that allergen information is missing. Dishes HPB doesn't have either fall back to a model guess, which is clearly flagged and given ±45 %.
+Every estimate has an uncertainty range of about ±1 SD. It combines the variation within each dish (`cv` column) with how uncertain the portion is: ±20 % when guessed, ±8 % after the user confirms it. Dishes found by the live HPB lookup get ±25 % and a note that allergen information is missing. Calories the user types for an unknown dish get ±10 %.
 
 ## HPB SG FoodID (`agent/nutrition/hpb.py`)
 
@@ -127,6 +127,6 @@ agent/
 data/   food_db.csv  addons.csv  groceries.csv  recipes.json  exercises.csv
         hpb_mapping.csv  hpb_sync_report.csv  hpb_meta.json   (users/ and hpb_cache/ are git-ignored)
 eval/   meals.jsonl  macro_eval.py  plan_eval.py  photos/
-tests/  100 tests, run offline (HPB and the model are faked)
+tests/  102 tests, run offline (HPB and the model are faked)
 app.py (Streamlit)   main.py (CLI chat)
 ```

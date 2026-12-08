@@ -139,3 +139,14 @@ def test_storage_roundtrip(store):
     assert UserStore("test", root=store.root).profile.allergies == ["peanut"]
     with pytest.raises(ValueError):
         UserStore("../evil", root=store.root)
+
+
+def test_correcting_the_dish_of_a_logged_meal(store):
+    coach = Coach(store, None, today=lambda: date(2027, 1, 4), hpb=None)
+    coach.t_estimate_meal("chicken rice")
+    entry_id = coach.t_confirm_meal(meal="lunch")["logged"][0]["entry_id"]
+    out = coach.t_correct_meal(entry_id, db_id="duck_rice")
+    e = out["entry"]
+    assert out["remapped_to"] == e.description and e.db_id == "duck_rice" and e.source == "database"
+    assert e.kcal_low < e.macros.kcal < e.kcal_high
+    assert coach.pipeline.analyse(text="chicken rice").items[0].db_id == "duck_rice"  # remembered

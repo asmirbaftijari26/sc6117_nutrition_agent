@@ -150,6 +150,63 @@ def flash(kind: str, text: str) -> None:
     st.session_state.setdefault("flash", []).append((kind, text))
 
 
+def yes_no(text: str, default, key: str) -> bool:
+    return st.radio(text, ["yes", "no"], index=0 if default in (True, "yes") else 1, horizontal=True, key=key) == "yes"
+
+
+def confirm_item(i: int, it) -> dict:
+    """The quick questions for one item of the draft ('Regular or large?', 'With egg?'), as the pipeline asks them."""
+    a: dict = {}
+    with st.container(border=True):
+        st.markdown(f"**{it.label}** · ~{it.macros.kcal:.0f} kcal" if it.macros.kcal else f"**{it.label}**")
+        for n in it.notes:
+            st.caption(n)
+        if it.source in ("label", "barcode"):
+            for q in it.questions:
+                if q.key == "amount":
+                    a["amount"] = st.number_input(q.text, 0.0, 5000.0, float(q.default or 100), key=f"amt{i}")
+            return a
+        if it.source == "unknown":
+            c = st.columns(2)
+            a["kcal"] = c[0].number_input(it.questions[0].text, 0.0, 5000.0, 0.0, step=10.0, key=f"k{i}",
+                                          help="Leave at 0 to skip this item.")
+            a["protein_g"] = c[1].number_input("Protein in g (if you know it)", 0.0, 300.0, 0.0, key=f"kp{i}")
+            return a
+        options = [m.dish.id for m in db.search(it.recognised_as or it.label, k=6)]
+        if it.db_id not in options:
+            options.insert(0, it.db_id)
+        chosen = st.selectbox("Is this the right dish?", options, index=options.index(it.db_id), key=f"dish{i}",
+                              format_func=lambda d: f"{db.get(d).name} ({db.get(d).serving_desc})")
+        if chosen != it.db_id:
+            a["db_id"] = chosen
+        dish = db.get(chosen)
+        qs = it.questions if chosen == it.db_id else pipeline.detail_questions(it, chosen)
+        usual = next((q for q in qs if q.key == "usual"), None)
+        if usual:
+            a["usual"] = "yes" if yes_no(usual.text, usual.default, f"u{i}") else "no"
+            qs = pipeline.detail_questions(it, chosen) if a["usual"] == "no" else []
+        if not qs:
+            return a
+        addons: dict[str, bool] = {}
+        for q in qs:
+            if q.key == "portion":
+                a["portion"] = st.radio(q.text, list(PORTION_FACTORS), index=list(PORTION_FACTORS).index(q.default),
+                                        horizontal=True, key=f"p{i}_{chosen}", format_func=lambda x: x.replace("_", " "))
+            elif q.key == "quantity":
+                a["quantity"] = st.number_input(q.text, 0.0, 50.0, float(q.default), step=1.0, key=f"q{i}_{chosen}")
+            elif q.key.startswith("addon:"):
+                addons[q.key[6:]] = yes_no(q.text, q.default, f"a{i}_{chosen}_{q.key}")
+        rest = [x for x in dish.addons if x not in addons]
+        if rest:
+            more = st.multiselect("Anything else with it?", rest, default=[x for x in it.addons if x in rest],
+                                  format_func=lambda x: db.addons[x].label if x in db.addons else x, key=f"m{i}_{chosen}")
+            addons |= {x: x in more for x in rest}
+        a["addons"] = addons
+        if it.used_memory:
+            st.caption("Answers pre-filled from your usual order.")
+    return a
+
+
 @st.dialog("Log a meal", width="large")
 def meal_dialog() -> None:
     mode = st.radio("Input", key="m_mode", options=["Photo", "Describe it", "Packaged food (label / barcode)"], horizontal=True)
@@ -158,10 +215,12 @@ def meal_dialog() -> None:
         img = st.file_uploader("Meal photo", type=["jpg", "jpeg", "png", "webp"], key="m_img")
         hint = st.text_input("Optional hint (e.g. 'from the stall at Maxwell')")
         if st.button("Analyse photo", disabled=img is None or llm is None):
-            st.session_state.est = pipeline.analyse(text=hint or None, image=img.getvalue())
+            st.session_state.est_input = {"text": hint or None, "image": img.getvalue()}
+            st.session_state.est = pipeline.analyse(**st.session_state.est_input)
     elif mode == "Describe it":
         text = st.text_input("e.g. 'large chicken rice with egg and kopi'")
         if st.button("Analyse", disabled=not text):
+            st.session_state.est_input = {"text": text, "image": None}
             st.session_state.est = pipeline.analyse(text=text)
     else:
         c1, c2 = st.columns(2)
@@ -171,6 +230,7 @@ def meal_dialog() -> None:
                                               "fat 1.6g | serving 250ml | pack 250ml")
         barcode = c2.text_input("Barcode digits (looked up on Open Food Facts)")
         if st.button("Read label", disabled=not (label_img or label_text or barcode)):
+            st.session_state.est_input = None
             if label_img and llm is None:
                 st.error("Reading a label photo needs an OpenAI key - type the values instead.")
             else:
@@ -180,55 +240,42 @@ def meal_dialog() -> None:
 
     est = st.session_state.get("est")
     if est is not None:
-        st.markdown("**Draft estimate** (from the database - confirm below)")
-        st.text(est.summary())
+        waiting = [it for it in est.items if it.source in ("label", "barcode") and it.label_facts is None]
+        if waiting and not st.session_state.get("est_input"):  # barcode not found and no label given
+            st.warning(" ".join(n for it in waiting for n in it.notes))
+            return
+        if waiting:
+            # The model thought it was packaged food. A cooked meal in a box or tray can look like that.
+            st.info("This looks like **packaged food**, so the numbers should come from its nutrition label: "
+                    "switch to *Packaged food (label / barcode)* above. Is it a cooked meal instead?")
+            if st.button("It's a cooked meal: recognise the dishes", key="m_not_packaged"):
+                st.session_state.est = pipeline.analyse(**st.session_state.est_input, not_packaged=True)
+                st.rerun(scope="fragment")
+            return
+        if not est.items:
+            st.warning("No dish recognised in the photo. Try *Describe it* above (e.g. 'chicken rice with egg').")
+            return
+        st.markdown("**Draft estimate**: from the database, not guessed. Answer the quick questions, then log it.")
         for it in est.items:
             for w_ in it.allergen_warnings:
                 st.error(w_)
-        answers: dict[int, dict] = {}
-        with st.form("m_confirm"):
-            for i, it in enumerate(est.items):
-                st.markdown(f"**{it.label}**")
-                a: dict = {}
-                if it.source in ("label", "barcode"):
-                    if it.label_facts is not None:
-                        a["amount"] = st.number_input(f"Amount eaten ({it.label_facts.unit})", 0.0, 5000.0,
-                                                      float(it.amount or 100), key=f"amt{i}")
-                elif it.source == "model_guess":
-                    a["kcal"] = st.number_input("Calories if you know them", 0.0, 5000.0, float(it.macros.kcal), key=f"k{i}")
-                else:
-                    dish = db.get(it.db_id)
-                    options = [m.dish.id for m in db.search(it.label, k=6)]
-                    if it.db_id not in options:
-                        options.insert(0, it.db_id)
-                    chosen = st.selectbox("Dish", options, index=options.index(it.db_id), key=f"dish{i}",
-                                          format_func=lambda d: f"{db.get(d).name} ({db.get(d).serving_desc})")
-                    if chosen != it.db_id:
-                        a["db_id"] = chosen
-                        dish = db.get(chosen)
-                    if dish.counted:
-                        a["quantity"] = st.number_input("How many?", 0.0, 50.0, float(it.quantity), step=1.0, key=f"q{i}")
-                    else:
-                        a["portion"] = st.radio("Portion", list(PORTION_FACTORS), horizontal=True,
-                                                index=list(PORTION_FACTORS).index(it.portion), key=f"p{i}")
-                    addon_ids = st.multiselect("Extras", dish.addons, default=[x for x in it.addons if x in dish.addons],
-                                               format_func=lambda x: db.addons[x].label if x in db.addons else x, key=f"a{i}")
-                    a["addons"] = {x: (x in addon_ids) for x in dish.addons}
-                    if it.used_memory:
-                        st.caption("Pre-filled from your usual order.")
-                answers[i] = a
-            if st.form_submit_button("Confirm and log"):
-                final = pipeline.finalize(est, answers)
-                entries = pipeline.to_entries(final, today, meal)
-                for e in entries:
-                    store.add_food(e)
-                store.save()
-                st.session_state.est = None
-                flash("success", f"Logged {len(entries)} item(s) for {meal}:\n\n" + final.summary())
-                for it in final.items:
-                    for w in it.allergen_warnings:
-                        flash("error", w)
-                st.rerun()  # closes the dialog; the journal shows the new entries
+        answers = {i: confirm_item(i, it) for i, it in enumerate(est.items)}
+        if st.button("Confirm and log", type="primary", key="m_log"):
+            final = pipeline.finalize(est, answers)
+            entries = pipeline.to_entries(final, today, meal)
+            for e in entries:
+                store.add_food(e)
+            store.save()
+            st.session_state.est = None
+            if entries:
+                flash("success", f"Logged {len(entries)} item(s) for {meal}:\n\n"
+                      + "\n".join(f"- {e.description}: ~{e.macros.kcal:.0f} kcal" for e in entries))
+            for it in final.items:
+                if it.source == "unknown":
+                    flash("warning", f"{it.label} was not logged: no calories given.")
+                for w in it.allergen_warnings:
+                    flash("error", w)
+            st.rerun()  # closes the dialog; the journal shows the new entries
 
 
 
@@ -250,6 +297,47 @@ def training_prescriptions() -> tuple[list[str], dict]:
                                       rpe=7, increment_kg=e.increment_kg, unit="s" if e.name in TIMED else "reps")
     first = [p_.exercise for p_ in n["session"].exercises] if n["session"] else []
     return first + sorted(set(rx) - set(first)), rx | {"_next": n}
+
+
+MACRO_COLORS = {"Protein": "#257de0", "Carbs": "#f47230", "Fat": "#00b894", "Not broken down": "#5f5f5f"}
+MEAL_CSS = """<style>
+.el-legend{display:flex;flex-wrap:wrap;gap:.4rem 1.1rem;font-size:.85rem;margin:.2rem 0 .4rem}
+.el-legend span{display:inline-flex;align-items:center;gap:.35rem}
+.el-legend i{width:.7rem;height:.7rem;border-radius:2px;display:inline-block}
+.el-meal{text-align:center;font-weight:700;margin-bottom:.35rem}
+.el-meal small{font-weight:400;opacity:.75}
+.el-macros{text-align:center;font-size:.9rem;margin-top:-.5rem;line-height:1.5}
+.el-macros i{width:.55rem;height:.55rem;border-radius:2px;display:inline-block;margin-right:.25rem}
+</style>"""
+
+
+def meal_donut(entries) -> alt.Chart:
+    """One meal: the ring splits its calories into protein / carbs / fat (4 / 4 / 9 kcal per g); total in the middle."""
+    ink, muted, surface = "#1B261B", "#4E634E", "#F2FFF2"
+    kcal = sum(e.macros.kcal for e in entries)
+    g = {k: sum(getattr(e.macros, f) for e in entries) for k, f in
+         (("Protein", "protein_g"), ("Carbs", "carbs_g"), ("Fat", "fat_g"))}
+    rows = [{"part": k, "grams": round(v), "kcal": v * (9 if k == "Fat" else 4)} for k, v in g.items()]
+    rest = kcal - sum(r["kcal"] for r in rows)
+    if rest > 0.05 * kcal:  # e.g. calories typed in by hand, without macros
+        rows.append({"part": "Not broken down", "grams": None, "kcal": rest})
+    df = pd.DataFrame(rows)
+    df["share"] = df["kcal"] / max(df["kcal"].sum(), 1)
+    df["order"] = range(len(df))
+    if kcal <= 0:
+        df = pd.DataFrame([{"part": "empty", "kcal": 1, "share": 0, "order": 0, "grams": None}])
+    ring = alt.Chart(df).mark_arc(innerRadius=56, outerRadius=78, stroke=surface, strokeWidth=2, cornerRadius=3).encode(
+        theta=alt.Theta("kcal:Q", stack=True), order=alt.Order("order:Q"),
+        color=alt.Color("part:N", legend=None, scale=alt.Scale(domain=list(MACRO_COLORS) + ["empty"],
+                                                               range=list(MACRO_COLORS.values()) + ["#DCEFDB"])),
+        tooltip=[alt.Tooltip("part:N", title="Part"), alt.Tooltip("grams:Q", title="Grams"),
+                 alt.Tooltip("kcal:Q", title="kcal", format=".0f"), alt.Tooltip("share:Q", title="Of this meal", format=".0%")]
+        if kcal > 0 else alt.value(None))
+    big = alt.Chart(pd.DataFrame({"t": [f"{kcal:,.0f}" if kcal > 0 else "–"]})).mark_text(
+        fontSize=24, fontWeight=700, dy=-7, color=ink).encode(text="t:N")
+    small = alt.Chart(pd.DataFrame({"t": ["kcal" if kcal > 0 else "nothing yet"]})).mark_text(
+        fontSize=12, dy=16, color=muted).encode(text="t:N")
+    return (ring + big + small).properties(height=190)
 
 
 @st.dialog("Log a training", width="large")
@@ -326,6 +414,24 @@ with tab_day:
                 f"{s.protein_left:.0f} left", delta_color="off")
     c[2].metric(f"Carbs g (target {s.targets.carbs_g})", f"{s.eaten.carbs_g:.0f}")
     c[3].metric(f"Fat g (target {s.targets.fat_g})", f"{s.eaten.fat_g:.0f}")
+    st.markdown(MEAL_CSS + "<div class='el-legend'>" + "".join(
+        f"<span><i style='background:{c}'></i>{k}</span>" for k, c in MACRO_COLORS.items()
+        if k != "Not broken down" or any(e.macros.protein_g + e.macros.carbs_g + e.macros.fat_g == 0 for e in s.entries))
+        + "<span style='opacity:.75'>Ring = where each meal's calories come from</span></div>", unsafe_allow_html=True)
+    for col, meal_name in zip(st.columns(4), ["breakfast", "lunch", "dinner", "snack"]):
+        es = [e for e in s.entries if e.meal == meal_name or (meal_name == "snack" and e.meal not in
+                                                              ("breakfast", "lunch", "dinner", "snack"))]
+        with col:
+            n = len(es)
+            st.markdown(f"<div class='el-meal'>{meal_name.capitalize()} <small>· {n} item{'s' if n != 1 else ''}</small>"
+                        "</div>", unsafe_allow_html=True)
+            st.altair_chart(meal_donut(es), width="stretch")
+            if es:
+                m = {k: sum(getattr(e.macros, f) for e in es) for k, f in
+                     (("Protein", "protein_g"), ("Carbs", "carbs_g"), ("Fat", "fat_g"))}
+                st.markdown("<div class='el-macros'>" + " &nbsp; ".join(
+                    f"<span><i style='background:{MACRO_COLORS[k]}'></i>{k[0]} <b>{v:.0f} g</b></span>" for k, v in m.items())
+                    + "</div>", unsafe_allow_html=True)
     if s.entries:
         st.caption(f"Uncertainty: the true intake is probably between {s.kcal_low:.0f} and {s.kcal_high:.0f} kcal.")
         st.dataframe(pd.DataFrame([{"meal": e.meal, "food": e.description, "kcal": e.macros.kcal,
@@ -347,13 +453,29 @@ with tab_day:
         with st.expander("Correct or delete a meal (the agent remembers corrections)"):
             entry = st.selectbox("Entry", s.entries, key="j_entry",
                                  format_func=lambda e: f"{e.meal}: {e.description} ({e.macros.kcal:.0f} kcal)")
-            c1, c2, c3 = st.columns(3)
-            actual = c1.number_input("Actual calories (if you know)", 0.0, 5000.0, 0.0, key="j_actual")
-            if c2.button("Save correction", key="j_save") and actual > 0:
-                Coach(store, None, lambda: today, hpb=None).t_correct_meal(entry.id, actual_kcal=actual)
-                flash("success", "Correction saved; next time this dish is estimated closer to it.")
-                st.rerun()
-            if c3.button("Delete entry", key="j_delete"):
+            ids = sorted(db.dishes, key=lambda d: db.get(d).name.lower())
+            near = [m.dish.id for m in db.search(entry.recognised_as or entry.description, k=5)]
+            ids = ["(keep)"] + near + [d for d in ids if d not in near]
+            c1, c2 = st.columns(2)
+            new_dish = c1.selectbox("Wrong dish? Pick the right one", ids, key=f"j_dish_{entry.id}",
+                                    format_func=lambda d: "(keep: " + entry.description + ")" if d == "(keep)"
+                                    else f"{db.get(d).name} ({db.get(d).serving_desc})",
+                                    help="Next time this is recognised, it maps to the dish you pick.")
+            actual = c2.number_input("Actual calories (if you know them)", 0.0, 5000.0, 0.0, key=f"j_actual_{entry.id}",
+                                     help="E.g. from the stall's sign. Your next estimates for this dish adjust towards it.")
+            c1, c2, _ = st.columns([1, 1, 2])
+            if c1.button("Save correction", key="j_save", type="primary",
+                         disabled=new_dish == "(keep)" and actual <= 0):
+                out = Coach(store, None, lambda: today, hpb=None).t_correct_meal(
+                    entry.id, actual_kcal=actual or None, db_id=None if new_dish == "(keep)" else new_dish)
+                if "error" in out:
+                    st.error(out["error"])
+                else:
+                    e = out["entry"]
+                    flash("success", f"Corrected: {e.description}, now ~{e.macros.kcal:.0f} kcal. "
+                          "Remembered for next time.")
+                    st.rerun()
+            if c2.button("Delete entry", key="j_delete"):
                 store.remove_food(entry.id)
                 st.rerun()
     if not s.entries and not todays_sets:

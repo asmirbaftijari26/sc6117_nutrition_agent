@@ -27,7 +27,7 @@ from .recognition import LabelFacts, Recogniser
 PORTION_CV_CONFIRMED = 0.08
 PORTION_CV_GUESSED = 0.20
 LABEL_CV = 0.10
-MODEL_GUESS_CV = 0.45
+MANUAL_CV = 0.10  # calories the user typed (stall sign, packaging, or their own estimate)
 MAX_ADDON_QUESTIONS = 2
 HPB_LIVE_MIN_SCORE = 0.75
 HPB_LIVE_CV = 0.25
@@ -43,7 +43,7 @@ class Question(BaseModel):
 class ItemEstimate(BaseModel):
     label: str
     recognised_as: str | None = None  # the model's own name for it (key for name corrections)
-    source: str  # database | label | barcode | model_guess
+    source: str  # database | hpb_live | label | barcode | unknown (asks the user) | manual
     db_id: str | None = None
     portion: str = "regular"
     quantity: float = 1
@@ -121,13 +121,18 @@ class MealPipeline:
         label_text: str | None = None,
         label_image: bytes | None = None,
         barcode: str | None = None,
+        not_packaged: bool = False,
     ) -> MealEstimate:
-        """Return a draft estimate plus the clarifying questions to ask."""
+        """Return a draft estimate plus the clarifying questions to ask.
+        not_packaged: the user said it is a cooked meal, so never ask for a label."""
         if label_text or label_image or barcode:
             return self._packaged(text, label_text, label_image, barcode)
 
         rec = self.rec.recognise(text, image)
-        if rec.is_packaged:
+        # A meal in a takeaway box can be mistaken for packaged food: if the model also named dishes that
+        # are in our table, treat it as those dishes.
+        known = any(r.db_id and self.db.get(r.db_id) for r in rec.items)
+        if rec.is_packaged and not not_packaged and not known:
             if rec.barcode:
                 return self._packaged(rec.packaged_name or text, None, None, rec.barcode)
             # Do not guess packaged food: ask for the label.
@@ -150,7 +155,7 @@ class MealPipeline:
             if dish is None and self.hpb is not None:
                 dish, live_note = self._hpb_lookup(r.name)
             if dish is None:
-                items.append(self._model_guess(r.name, text, image))
+                items.append(self._unknown(r.name))
                 continue
 
             corr = self.memory.dish_corrections.get(dish.id)
@@ -175,7 +180,10 @@ class MealPipeline:
             it.questions = self._questions(dish, it, corr)
             self._compute(it, confirmed=False)
             items.append(it)
-        return self._total(MealEstimate(items=items, notes=[rec.notes] if rec.notes else []))
+        notes = [rec.notes] if rec.notes else []
+        if not items:
+            notes.append("No dish recognised - describe the meal in words instead.")
+        return self._total(MealEstimate(items=items, notes=notes))
 
     def _questions(self, dish, it: ItemEstimate, corr) -> list[Question]:
         qs: list[Question] = []
@@ -230,18 +238,21 @@ class MealPipeline:
                 f"match {score:.0%}). No allergen information for this dish: check with the stall if you have allergies.")
         return dish, note
 
-    def _model_guess(self, name: str, text: str | None, image: bytes | None) -> ItemEstimate:
-        """Not in the database: fall back to the model's own number, clearly flagged."""
-        it = ItemEstimate(label=name, source="model_guess", cv=MODEL_GUESS_CV)
-        try:
-            g = self.rec.model_only(f"{name} (from: {text})" if text else name, image)
-            it.macros = Macros(kcal=g.kcal, protein_g=g.protein_g, carbs_g=g.carbs_g, fat_g=g.fat_g)
-            it.notes.append("Not in the food database - this number is the model's guess and may be far off. "
-                            "Tell me what it was or the actual calories to improve it.")
-        except Exception:
-            it.notes.append("Not in the food database and no model available - please enter calories manually.")
-        it.kcal_low, it.kcal_high = _range(it.macros.kcal, it.cv)
-        return it
+    def _unknown(self, name: str) -> ItemEstimate:
+        """Not in our table and not found on HPB: ask the user for the calories instead of letting
+        the model guess (a guessed number can be far off and still sound confident)."""
+        return ItemEstimate(
+            label=name, source="unknown", cv=MANUAL_CV,
+            notes=["Not in our food table or HPB's database, so there is no reliable number. Enter the calories "
+                   "(from the stall's sign or the packaging), or pick the closest dish instead."],
+            questions=[Question(key="kcal", text=f"How many calories was the {name}?")])
+
+    def detail_questions(self, it: ItemEstimate, db_id: str | None = None) -> list[Question]:
+        """Portion / quantity / add-on questions for a dish, skipping the 'same as usual?' shortcut
+        (for when the user says it was different, or picked another dish)."""
+        dish = self.db.get(db_id or it.db_id)
+        tmp = it.model_copy(update={"db_id": dish.id, "addons": [a for a in it.addons if a in dish.addons]})
+        return self._questions(dish, tmp, None)
 
     # ------------------------------------------------------------------ packaged
     def _packaged(self, text, label_text, label_image, barcode) -> MealEstimate:
@@ -336,8 +347,8 @@ class MealPipeline:
                     it.confirmed = True
                 it.questions = []
                 continue
-            if it.source == "model_guess":
-                if a.get("kcal") is not None:
+            if it.source == "unknown":
+                if a.get("kcal"):
                     it.macros = Macros(kcal=float(a["kcal"]), protein_g=float(a.get("protein_g", 0)),
                                        carbs_g=float(a.get("carbs_g", 0)), fat_g=float(a.get("fat_g", 0)))
                     it.source, it.cv = "manual", 0.1
@@ -413,11 +424,12 @@ class MealPipeline:
     def to_entries(self, est: MealEstimate, day: date, meal: str = "meal") -> list[FoodEntry]:
         out = []
         for it in est.items:
-            if it.macros.kcal <= 0 and it.source in ("label", "barcode") and it.label_facts is None:
-                continue  # still waiting for a label
+            if it.macros.kcal <= 0 and (it.source == "unknown" or
+                                        (it.source in ("label", "barcode") and it.label_facts is None)):
+                continue  # still waiting for a label, or for the calories of an unknown dish
             out.append(FoodEntry(
                 id=new_id(), day=day, meal=meal, description=it.label,
-                source=it.source if it.source in ("database", "hpb_live", "label", "barcode", "model_guess", "manual") else "manual",
+                source=it.source if it.source in ("database", "hpb_live", "label", "barcode", "manual") else "manual",
                 db_id=it.db_id, recognised_as=it.recognised_as, portion=it.portion, quantity=it.quantity,
                 addons=it.addons,
                 macros=it.macros, kcal_low=it.kcal_low, kcal_high=it.kcal_high,

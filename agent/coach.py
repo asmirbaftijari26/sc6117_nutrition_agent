@@ -36,6 +36,7 @@ Rules:
 - To log food: call estimate_meal, ask the user the returned questions in ONE short message (e.g. "Regular or
   large? With egg?"), then call confirm_meal with their answers. If the user already answered in their message,
   pass the answers straight to confirm_meal. Packaged food: ask for the nutrition label or barcode.
+  A dish the tools can't find has a "kcal" question: ask the user for the calories, never estimate them yourself.
 - If the user corrects a logged meal (different dish, or the real calories), call correct_meal so it is remembered.
 - No medical or injury advice. For health conditions, medication, pregnancy, pain or injury, refer them to a doctor,
   physiotherapist or registered dietitian. Never suggest training through pain.
@@ -64,7 +65,7 @@ TOOLS = [
                   "addons": {"type": "object", "description": "addon id -> true/false", "additionalProperties": {"type": "boolean"}},
                   "amount": {"type": "number", "description": "g/ml eaten, packaged food"},
                   "db_id": {"type": "string", "description": "only if the user says it was a different dish"},
-                  "kcal": {"type": "number", "description": "only for foods not in the database"}}}},
+                  "kcal": {"type": "number", "description": "only for unknown dishes: calories the user gave"}}}},
            "meal": {"type": "string", "enum": ["breakfast", "lunch", "dinner", "snack", "meal"]},
            "date": DATE}),
     _tool("log_packaged", "Log packaged food from its nutrition label text or barcode.",
@@ -179,6 +180,7 @@ class Coach:
             return {"error": "No pending meal - call estimate_meal first."}
         est = self.pipeline.finalize(self.pending, {i: a for i, a in enumerate(answers or [])})
         entries = self.pipeline.to_entries(est, self._d(date), meal)
+        skipped = [it.label for it in est.items if it.source == "unknown"]  # no calories given: not logged
         for e in entries:
             self.store.add_food(e)
         self.store.save()
@@ -186,7 +188,7 @@ class Coach:
         return {"logged": [{"entry_id": e.id, "description": e.description, "kcal": e.macros.kcal,
                             "range": [e.kcal_low, e.kcal_high], "protein_g": e.macros.protein_g,
                             "warnings": e.allergen_warnings} for e in entries],
-                "summary": est.summary(), "day": self._day_brief(self._d(date))}
+                "not_logged_needs_kcal": skipped, "summary": est.summary(), "day": self._day_brief(self._d(date))}
 
     def t_log_packaged(self, label_text: str | None = None, barcode: str | None = None, amount: float | None = None,
                        meal: str = "snack", date: str | None = None) -> dict:
@@ -215,6 +217,9 @@ class Coach:
             entry.db_id, entry.description = dish.id, dish.name
             entry.addons = [a for a in entry.addons if a in dish.addons]
             entry.macros = db.compute(dish, entry.portion or "regular", entry.quantity, entry.addons).rounded()
+            entry.source = "database"
+            entry.kcal_low = max(0.0, round(entry.macros.kcal * (1 - dish.cv)))
+            entry.kcal_high = round(entry.macros.kcal * (1 + dish.cv))
             out["remapped_to"] = dish.name
         if actual_kcal:
             if entry.db_id:

@@ -77,7 +77,7 @@ class FoodEntry(BaseModel):
     day: date
     meal: str = "meal"
     description: str
-    source: Literal["database", "hpb_live", "label", "barcode", "model_guess", "manual"] = "database"
+    source: Literal["database", "hpb_live", "label", "barcode", "model_guess", "manual"] = "database"  # model_guess: old logs only
     db_id: str | None = None
     recognised_as: str | None = None
     portion: str | None = None

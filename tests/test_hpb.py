@@ -147,8 +147,8 @@ def test_live_fallback_finds_missing_dish(client, tmp_path, monkeypatch):
     assert again.items[0].db_id == it.db_id and len(client[1].calls) == calls
 
 
-def test_live_fallback_off_or_unmatched_uses_model_guess(client):
+def test_live_fallback_off_or_unmatched_asks_the_user(client):
     p = MealPipeline(OfflineRecogniser(), hpb=client[0])
-    assert p.analyse(text="pizza margherita").items[0].source == "model_guess"
+    assert p.analyse(text="pizza margherita").items[0].source == "unknown"
     p = MealPipeline(OfflineRecogniser(), hpb=None)
-    assert p.analyse(text="fish head curry").items[0].source == "model_guess"
+    assert p.analyse(text="fish head curry").items[0].source == "unknown"

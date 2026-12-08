@@ -6,7 +6,7 @@ from agent.models import Memory
 from agent.nutrition.estimator import MealPipeline
 from agent.nutrition.food_db import load_db
 from agent.nutrition.recognition import (
-    ModelOnlyEstimate, OfflineRecogniser, Recognition, RecognisedItem, parse_label_text,
+    OfflineRecogniser, Recognition, RecognisedItem, parse_label_text,
 )
 
 db = load_db()
@@ -134,21 +134,36 @@ def test_barcode_cache():
     assert est.items[0].source == "barcode" and est.items[0].macros.kcal == 120
 
 
-class GuessingRecogniser(OfflineRecogniser):
+class UnknownDishRecogniser(OfflineRecogniser):
     def recognise(self, text, image):
         return Recognition(is_packaged=False, packaged_name=None, barcode=None, notes="", items=[RecognisedItem(
             name="durian pengat", db_id=None, components=[], cooking_method=None, portion="regular", quantity=1,
             visible_addons=[], confidence=0.9)])
 
     def model_only(self, text, image):
-        return ModelOnlyEstimate(dish="durian pengat", kcal=400, protein_g=4, carbs_g=50, fat_g=20)
+        raise AssertionError("the pipeline must not ask the model for calories")
 
 
-def test_unknown_dish_falls_back_to_flagged_model_guess():
-    p = MealPipeline(GuessingRecogniser())
-    est = p.analyse(text="durian pengat")
-    it = est.items[0]
-    assert it.source == "model_guess" and it.macros.kcal == 400 and it.cv >= 0.4 and it.notes
+def test_unknown_dish_asks_the_user_instead_of_guessing():
+    p = MealPipeline(UnknownDishRecogniser())
+    it = p.analyse(text="durian pengat").items[0]
+    assert it.source == "unknown" and it.macros.kcal == 0 and [q.key for q in it.questions] == ["kcal"]
+    assert p.to_entries(p.finalize(p.analyse(text="durian pengat"), {}), date(2027, 1, 1)) == []  # not logged at 0
+    est = p.finalize(p.analyse(text="durian pengat"), {0: {"kcal": 380, "protein_g": 5}})
+    [e] = p.to_entries(est, date(2027, 1, 1))
+    assert e.source == "manual" and e.macros.kcal == 380 and e.macros.protein_g == 5
+
+
+def test_detail_questions_for_another_dish_or_when_not_the_usual():
+    mem = Memory()
+    p = pipe(memory=mem)
+    for _ in range(2):
+        p.finalize(p.analyse(text="chicken rice"), {0: {"portion": "large", "addons": {"egg": True}}})
+    it = p.analyse(text="chicken rice").items[0]
+    assert [q.key for q in it.questions] == ["usual"]
+    keys = [q.key for q in p.detail_questions(it)]
+    assert keys[0] == "portion" and "addon:egg" in keys
+    assert [q.key for q in p.detail_questions(it, "roti_prata_plain")][0] == "quantity"  # counted dish
 
 
 def test_entries_for_log():
@@ -156,3 +171,28 @@ def test_entries_for_log():
     est = p.finalize(p.analyse(text="kopi and kaya toast"), {})
     entries = p.to_entries(est, date(2027, 1, 1), "breakfast")
     assert len(entries) == 2 and all(e.kcal_low <= e.macros.kcal <= e.kcal_high for e in entries)
+
+
+class BoxedMealRecogniser(OfflineRecogniser):
+    """The model says 'packaged' for a canteen meal in a takeaway box."""
+
+    def __init__(self, db_id):
+        super().__init__()
+        self.db_id = db_id
+
+    def recognise(self, text, image):
+        items = [RecognisedItem(name="nasi lemak", db_id=self.db_id, components=[], cooking_method=None,
+                                portion="regular", quantity=1, visible_addons=[], confidence=0.8)] if self.db_id else []
+        return Recognition(is_packaged=True, packaged_name="Meal from school canteen", barcode=None, items=items, notes="")
+
+
+def test_cooked_meal_in_a_box_is_not_treated_as_packaged():
+    est = MealPipeline(BoxedMealRecogniser("nasi_lemak")).analyse(text="from school canteen")
+    assert est.items[0].source == "database" and est.items[0].questions  # dishes known: ask the dish questions
+
+
+def test_packaged_without_known_dish_asks_for_label_unless_user_says_cooked():
+    p = MealPipeline(BoxedMealRecogniser(None))
+    assert p.analyse(text="x").items[0].questions[0].key == "label"
+    est = p.analyse(text="x", not_packaged=True)
+    assert est.items == [] and "describe" in est.notes[-1]
