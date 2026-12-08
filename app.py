@@ -130,6 +130,9 @@ def esc(text) -> str:
 
 # --------------------------------------------------------------------------- "+": log a meal or a training
 PLUS_CSS = """<style>
+[data-testid="stMetricValue"]{font-weight:600}
+button[data-baseweb="tab"] p{font-weight:600}
+.el-card b,.el-day b{font-weight:700}
 [data-testid="stSidebar"] [data-testid="stMultiSelectTagsContainer"] span{color:#1B261B}  /* chips are light green there */
 .st-key-plus button{width:3.4rem;height:3.4rem;min-height:3.4rem;border-radius:50%;padding:0;font-size:2rem;
   line-height:1;background:#4E634E;color:#fff;border:none;box-shadow:0 2px 8px rgba(0,0,0,.25)}

@@ -7,6 +7,11 @@ primaryColor = "#4E634E"             # buttons, sliders, active tab, links
 backgroundColor = "#F2FFF2"          # page
 secondaryBackgroundColor = "#DCEFDB" # side panel, inputs, expanders
 textColor = "#1B261B"
+# Montserrat: free, close to Gotham (geometric sans). Regular body text, bold headings.
+font = "Montserrat:https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap"
+headingFont = "Montserrat:https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap"
+headingFontWeights = [800, 700, 600, 600, 600, 600]  # h1..h6
+baseFontSize = 15  # Montserrat runs wide; 15 px reads like 16 px of the default font
 
 [theme.sidebar]
 backgroundColor = "#4E634E"          # side panel
@@ -15,3 +20,4 @@ textColor = "#F2FFF2"
 primaryColor = "#C8F0C2"             # sliders, focus rings
 linkColor = "#C8F0C2"
 borderColor = "#6F866F"
+headingFontWeights = [800, 700, 600, 600, 600, 600]  # not inherited from [theme]
