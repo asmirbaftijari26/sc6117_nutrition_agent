@@ -1,0 +1,83 @@
+kind,our_id,our_name,factor,status,score,hpb_crid,hpb_name,candidates,note
+dish,chicken_rice_steamed,Chicken rice (steamed),1.0,auto,1.0,F05100133,Steamed chicken rice,F05100133: Steamed chicken rice | F05100112: Roasted chicken rice | F05100022: Claypot chicken rice,
+dish,chicken_rice_roasted,Chicken rice (roasted),1.0,auto,1.0,F05100112,Roasted chicken rice,F05100112: Roasted chicken rice | F11020045: Roast chicken | F05100133: Steamed chicken rice,
+dish,duck_rice,Roast duck rice,1,ok,0.747,F05100113,Roasted duck rice,F11040001: Braised duck | F11040009: Roast duck | F05100113: Roasted duck rice,Roasted duck rice
+dish,char_siew_rice,Char siew rice,1.0,auto,1.0,F05100013,Char siew rice,F05100013: Char siew rice | F06100012: Char siew | F05020015: Char siew soh,
+dish,roast_pork_rice,Roast pork rice,1,ok,0.719,F05100114,Roasted pork rice,F05100114: Roasted pork rice | F06110004: Crispy pork floss | F05100013: Char siew rice,
+dish,nasi_lemak,Nasi lemak with fried chicken,1,ok,0.595,F05100087,Nasi lemak (chicken wing set),F05100089: Nasi lemak (fish set) | F11020058: Fried chicken cutlet (Nasi lemak) | F05100091: Nasi minyak,chicken wing set
+dish,nasi_lemak_basic,Nasi lemak (basic),1,skip,0.595,,Nasi lemak (fish set),F05100089: Nasi lemak (fish set) | F05100091: Nasi minyak | F10050008: Sambal chilli sauce (Nasi lemak),no HPB equivalent (HPB has sets or rice only) - kept approximation
+dish,economy_rice_2v1m,Economy rice (2 veg 1 meat),1,ok,0.664,F05100041,"Economic rice (2 vegetables, 1 meat)","F05100041: Economic rice (2 vegetables, 1 meat) | F05100037: Economic rice (2 meats) | F05100045: Economic rice (3 meats)",
+dish,economy_rice_1v2m,Economy rice (1 veg 2 meat),1,ok,0.629,F05100035,"Economic rice (1 vegetable, 2 meats)","F05100041: Economic rice (2 vegetables, 1 meat) | F05100032: Economic rice (1 vegetable, 1 meat) | F05100035: Economic rice (1 vegetable, 2 meats)","1 vegetable, 2 meats"
+dish,chicken_briyani,Chicken briyani,1,ok,0.72,F05100079,Nasi briyani (chicken),F05100081: Nasi briyani (mutton) | F05100079: Nasi briyani (chicken) | F05100082: Nasi briyani (vegetable),Nasi briyani (chicken)
+dish,hainanese_curry_rice,Hainanese curry rice,1,skip,0.573,,Pork katsu curry rice,F05100107: Pork katsu curry rice | F05100018: Chicken katsu curry rice | F10060015: Curry leaf,no HPB equivalent (only Japanese katsu curry) - kept approximation
+dish,egg_fried_rice,Egg fried rice,1.0,auto,1.0,F05100049,Egg fried rice,F05100049: Egg fried rice | F05100152: Yang chow fried rice | F05100103: Plain fried rice,
+dish,claypot_rice,Claypot rice,1.0,auto,1.0,F05100022,Claypot chicken rice,F05100022: Claypot chicken rice | F11020025: Claypot chicken | F05060033: Claypot ee mee,
+dish,thunder_tea_rice,Thunder tea rice,1.0,auto,1.0,F05100146,Thunder tea rice,F05100146: Thunder tea rice,
+dish,kway_chap,Kway chap,1.0,auto,1.0,F05060072,Kway chap,F05060072: Kway chap | F06100008: Braised pig's intestine | F05060020: Char kway teow,
+dish,char_kway_teow,Char kway teow,1.0,auto,1.0,F05060020,Char kway teow,F05060020: Char kway teow | F05060006: Beef ball kway teow soup | F06010004: Vegetarian kway teow,
+dish,hokkien_mee,Fried Hokkien prawn mee,1.0,auto,1.0,F05060064,Hokkien mee,F05060064: Hokkien mee | F03060015: Fried wanton (prawn) | F03060014: Fried wanton (pork & prawn),
+dish,laksa,Laksa,1.0,auto,1.0,F05060073,Laksa,F05060073: Laksa | F10060037: Laksa leaf | F10040008: Laksa gravy,
+dish,mee_goreng,Mee goreng,1.0,auto,1.0,F05060080,Mee goreng,F05060080: Mee goreng | F09050010: Sambal goreng | F05100083: Nasi goreng,
+dish,mee_rebus,Mee rebus,1.0,auto,1.0,F05060084,Mee rebus,F05060084: Mee rebus | F10040011: Mee rebus gravy,
+dish,mee_siam,Mee siam,1.0,auto,1.0,F05060085,Mee siam,F05060085: Mee siam | F10040012: Mee siam gravy | F05060060: Fried mee siam,
+dish,lor_mee,Lor mee,1.0,auto,1.0,F05060075,Lor mee,F05060075: Lor mee | F10040010: Lor mee gravy | F05060069: Kolo mee,
+dish,bak_chor_mee,Bak chor mee (dry),1.0,auto,1.0,F05060002,Bak chor mee (dry),F05060002: Bak chor mee (dry) | F05060003: Bak chor mee (soup) | F06100002: Bak kut teh (dry),
+dish,wanton_mee,Wanton mee (dry),1,ok,0.771,F05060134,Wanton noodles (dry),F05060134: Wanton noodles (dry) | F05060135: Wanton noodles (soup) | F05060042: Dan dan noodles,
+dish,fishball_noodles_dry,Fishball noodles (dry),1.0,auto,1.0,F05060056,Fishball noodles (dry),F05060056: Fishball noodles (dry) | F05060057: Fishball noodles (soup) | F03020012: Fishball soup (no noodles),
+dish,fishball_noodle_soup,Fishball noodle soup,1.0,auto,0.881,F05060057,Fishball noodles (soup),F05060057: Fishball noodles (soup) | F03020012: Fishball soup (no noodles) | F05060056: Fishball noodles (dry),
+dish,prawn_noodle_soup,Prawn noodle soup,1,ok,0.736,F05060106,Prawn noodles (soup),F05060106: Prawn noodles (soup) | F05060075: Lor mee | F05060003: Bak chor mee (soup),
+dish,ban_mian,Ban mian (soup),1.0,auto,1.0,F05060005,Ban mian (soup),F05060005: Ban mian (soup) | F05060132: Vegetable ban mian (soup) | F05060004: Ban mian (dry),
+dish,fish_soup,Sliced fish bee hoon soup,1,ok,0.742,F05060118,Sliced fish beehoon soup (no milk),F03020009: Fish maw soup | F03020025: Sliced fish soup (no milk) | F03020026: Sliced fish soup (with milk),Sliced fish beehoon soup (no milk)
+dish,fish_soup_milky,Sliced fish soup (milky),1,ok,0.832,F05060119,Sliced fish beehoon soup (with milk),F03020015: Fried fish soup (with milk) | F03020026: Sliced fish soup (with milk) | F03020004: Double fish soup (with milk),Sliced fish beehoon soup (with milk)
+dish,yong_tau_foo,Yong tau foo (soup),1,ok,0.559,F08010063,"Yong tau foo (clear soup, 7 pieces, mixed)","F08010062: Yong tau foo (clear soup, 7 pieces, fried) | F08010063: Yong tau foo (clear soup, 7 pieces, mixed) | F08010061: Yong tau foo (clear soup, 7 pieces, boiled)","7 pieces mixed, clear soup - HPB entry has no noodles"
+dish,beef_hor_fun,Beef hor fun,1.0,auto,1.0,F05060009,Beef hor fun,F05060009: Beef hor fun | F05060112: Seafood hor fun | F05060068: Ipoh hor fun,
+dish,bak_kut_teh,Bak kut teh (soup only),1,ok,0.832,F06100003,Bak kut teh (soup),F06100003: Bak kut teh (soup) | F06100002: Bak kut teh (dry) | F06100018: Herbal bak kut teh (Malaysian),
+dish,chilli_crab,Chilli crab,2.26,ok,1.0,F03060005,Chilli crab,"F03060005: Chilli crab | F05060032: Chilli ban mian | F14040043: Chilli, red, raw",HPB serving is 1 pincer (177 g); scaled to our 400 g portion (portion weight is our estimate)
+dish,roti_prata_plain,Roti prata (plain),1.0,auto,1.0,F05030010,Plain prata,F05030010: Plain prata | F05020090: Prata (egg) | F05030009: Plain bun,
+dish,roti_prata_egg,Roti prata (egg),1,ok,0.778,F05020090,Prata (egg),"F05020090: Prata (egg) | F05020091: Prata (egg, onion) | F05020103: Roti jala",
+dish,murtabak,Murtabak (chicken),1.0,auto,1.0,F05020064,Murtabak (chicken),"F05020064: Murtabak (chicken) | F05020066: Murtabak (mutton) | F05020065: Murtabak (chicken, mushroom, cheese)",
+dish,thosai,Thosai (plain),1.0,auto,1.0,F05010009,Thosai,F05010009: Thosai | F05010011: Thosai (egg) | F05010008: Rawa thosai,
+dish,satay_chicken,Chicken satay,1.0,auto,1.0,F11020020,Chicken satay,F11020020: Chicken satay | F11020021: Chicken satay with sauce | F11070004: Chicken patty,
+dish,satay_beef,Beef satay,1.0,auto,1.0,F06040006,Beef satay,F06040006: Beef satay | F06040007: Beef satay with sauce | F06040008: Beef steak,
+dish,fried_chicken_wing,Fried chicken wing,1.0,auto,1.0,F11020033,Fried chicken wing,F11020033: Fried chicken wing | F11020049: Stuffed chicken wing | F11020008: Barbecued chicken wing,
+dish,carrot_cake_white,Fried carrot cake (white),1.0,auto,1.0,F05100055,Fried carrot cake (white),F05100055: Fried carrot cake (white) | F05100054: Fried carrot cake (black) | F11090013: Fried carrot cake (dimsum),
+dish,carrot_cake_black,Fried carrot cake (black),1.0,auto,1.0,F05100054,Fried carrot cake (black),F05100054: Fried carrot cake (black) | F05100055: Fried carrot cake (white) | F11090013: Fried carrot cake (dimsum),
+dish,oyster_omelette,Oyster omelette,2.5,ok,1.0,F01050009,Oyster omelette,F01050009: Oyster omelette | F05060091: Oyster meesua | F01050008: Onion omelette,HPB serving is 1 scoop (100 g); scaled to a 250 g plate (plate weight is our estimate)
+dish,chwee_kueh,Chwee kueh,1.0,auto,1.0,F11090005,Chwee kueh,F11090005: Chwee kueh | F07030005: Huat kueh | F11090044: Png kueh,
+dish,popiah,Popiah,1.0,auto,1.0,F05020083,Popiah,F05020083: Popiah | F05030015: Popiah skin | F11110020: Pong piah,
+dish,curry_puff,Curry puff,1,ok,0.733,F11090008,Curry puff (chicken),F11090007: Curry puff (beef) | F11090010: Curry puff (potato) | F11090009: Curry puff (mutton),Curry puff (chicken)
+dish,youtiao,You tiao,1.0,auto,1.0,F11090069,You tiao,F11090069: You tiao | F08010019: Chinese rojak (you tiao) | F05100153: You tiao chee cheong fun,
+dish,siew_mai,Siew mai,1.0,auto,1.0,F06100041,Siew mai,F06100041: Siew mai | F06100012: Char siew | F06020004: Mock char siew,
+dish,har_gow,Har gow,1.0,auto,1.0,F03060018,Prawn dumpling,F03060018: Prawn dumpling | F03060016: Har gao | F06100027: Pork and chives dumpling,
+dish,char_siew_bao,Char siew bao,1,ok,0.742,F05020014,Char siew pau,F06100012: Char siew | F05020015: Char siew soh | F05020014: Char siew pau,Char siew pau
+dish,kaya_toast,Kaya toast,1,ok,0.822,F05020057,Kaya and butter toast,F05020057: Kaya and butter toast | F05030022: Toast | F05020059: Kaya butter steamed bread,HPB: 1 piece = 94 g
+dish,soft_boiled_eggs,Soft-boiled eggs,2,ok,0.641,F01060006,"Soft-boiled chicken egg, whole","F01060006: Soft-boiled chicken egg, whole | F01060003: Boiled quail egg, whole | F14040028: Boiled eggplant",our serving is 2 eggs; HPB serving is 1 egg
+dish,ondeh_ondeh,Ondeh ondeh,1.0,auto,1.0,F11090041,Ondeh ondeh,F11090041: Ondeh ondeh,
+dish,ice_kacang,Ice kacang,1.0,auto,1.0,F02020007,Ice kacang,F02020007: Ice kacang | F02050005: Bubur kacang | D05030003: Ice,
+dish,chendol,Chendol,1.0,auto,1.0,F02020002,Chendol,F02020002: Chendol | F02050007: Cheng tng | F02020011: Potong ice cream,
+dish,tau_huay,Tau huay,1,ok,0.604,F02030011,Tau huey,F02030011: Tau huey | F02050002: Beancurd skin and gingko nuts dessert | F09050002: Beancurd skin rolls,
+dish,rojak,Rojak,1,ok,0.548,F08010018,Chinese rojak (mixed),F02010012: Fruit cake | F08010036: Indian rojak | F11110014: Fruit tart,Chinese rojak (mixed)
+dish,sambal_kangkong,Sambal kangkong,1.5,ok,1.0,F14080026,Sambal kangkong,F14080026: Sambal kangkong | F01050012: Sambal egg | F03060024: Sambal sotong,HPB serving is 1 scoop (100 g); scaled to a 150 g plate (plate weight is our estimate)
+dish,curry_chicken,Curry chicken (no rice),1.0,auto,1.0,F11020016,Chicken curry,F11020016: Chicken curry | F05020025: Chicken curry bun | F11090008: Curry puff (chicken),
+dish,white_rice,White rice,1,ok,0.718,F05090006,Cooked white rice,F05100103: Plain fried rice | F05100133: Steamed chicken rice | F05090006: Cooked white rice,"Cooked white rice, 1 bowl = 200 g"
+dish,brown_rice,Brown rice,1,ok,0.718,F05090001,Cooked brown rice,F05040003: Brown rice flour | F05090001: Cooked brown rice | F05100005: Beef rice bowl,Cooked brown rice
+dish,fried_egg,Fried egg,1.0,auto,1.0,F01050005,Fried egg,F01050005: Fried egg | F05100049: Egg fried rice | F09050005: Fried tempeh,
+dish,kopi,Kopi,1.0,auto,1.0,D09010035,Kopi,D09010035: Kopi | D09010036: Kopi C | D09010039: Kopi O,
+dish,kopi_o,Kopi O,1.0,auto,1.0,D09010039,Kopi O,D09010039: Kopi O | D09010104: Iced Kopi O | D09010035: Kopi,
+dish,kopi_o_kosong,Kopi O kosong,1.0,auto,1.0,D09010040,Kopi O kosong,D09010040: Kopi O kosong | D09020132: Iced Kopi O kosong | D09010037: Kopi C kosong,
+dish,teh,Teh,1.0,auto,1.0,D09020066,Teh,D09020066: Teh | D09020067: Teh C | D09020071: Teh O,
+dish,teh_tarik,Teh tarik,1.667,ok,1.0,D09020075,Teh Tarik,D09020075: Teh Tarik | D09020066: Teh | D09020029: Flavoured milk tea (packaged),HPB default is a 150 ml small cup; scaled to 250 ml like HPB's kopi/teh regular cup
+dish,milo_iced,Iced Milo,1.0,auto,1.0,D04020015,Iced Milo,D04020015: Iced Milo | D04020045: Iced Milo siu dai | D04020016: Milo,
+dish,bubble_tea,Bubble milk tea,1.0,auto,1.0,D08010090,Pearl milk tea,D08010090: Pearl milk tea | D08010003: Bubble tea no milk | D08010356: Milk tea,
+dish,sugarcane_juice,Sugarcane juice,1,ok,0.75,D03040010,Fresh sugarcane juice,D03040010: Fresh sugarcane juice | F11080064: Sugar cracker | D05010037: Sugar cane drink (packaged),
+dish,soya_bean_milk,Soya bean milk (sweetened),1,ok,0.697,D02030004,Soy milk (no topping),D09010101: Soy milk latte | D02030009: Soy milk (packaged) | F01030012: Milk,Soy milk (no topping)
+addon,egg,Fried egg,1.0,auto,1.0,F01050005,Fried egg,F01050005: Fried egg | F05100049: Egg fried rice | F09050005: Fried tempeh,
+addon,extra_rice,Extra rice (+1/2 bowl),0.5,ok,0.704,F05090006,Cooked white rice,"F05090006: Cooked white rice | F05030024: White bread | F05090015: White rice, uncooked",half a bowl
+addon,less_rice,Less rice (-1/2 bowl),-0.5,ok,0.704,F05090006,Cooked white rice,"F05090006: Cooked white rice | F05030024: White bread | F05090015: White rice, uncooked",minus half a bowl
+addon,white_rice,Bowl of white rice,1,ok,0.704,F05090006,Cooked white rice,"F05090006: Cooked white rice | F05030024: White bread | F05090015: White rice, uncooked",
+addon,youtiao,You tiao (1 pair),1.0,auto,1.0,F11090069,You tiao,F11090069: You tiao | F08010019: Chinese rojak (you tiao) | F05100153: You tiao chee cheong fun,
+addon,fried_chicken_wing,Fried chicken wing,1.0,auto,1.0,F11020033,Fried chicken wing,F11020033: Fried chicken wing | F11020049: Stuffed chicken wing | F11020008: Barbecued chicken wing,
+addon,soft_boiled_eggs,Soft-boiled eggs (2),2,ok,0.641,F01060006,"Soft-boiled chicken egg, whole","F01060006: Soft-boiled chicken egg, whole | F01060003: Boiled quail egg, whole | F14040028: Boiled eggplant",2 eggs
+addon,tau_kwa,Braised tau kwa (1 piece),1,skip,0.679,,Fried tau kwa,F09050004: Fried tau kwa | F09050003: Braised taupok | F09050016: Tau kwa pau,HPB only has fried tau kwa - kept approximation
+addon,roti_prata_plain,Plain prata (1 piece),1.0,auto,1.0,F05030010,Plain prata,F05030010: Plain prata | F05030007: Plain naan | F05030011: Plain wrap,
+addon,ketupat,Ketupat (4 pcs),1.0,auto,1.0,F05100063,Ketupat,F05100063: Ketupat,

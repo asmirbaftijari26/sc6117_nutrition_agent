@@ -1,0 +1,354 @@
+{
+ "recipes": [
+  {
+   "id": "overnight_oats",
+   "name": "Overnight oats with banana & peanut butter",
+   "meal": "breakfast",
+   "ingredients": {
+    "rolled_oats": 60,
+    "milk_lowfat": 200,
+    "banana": 100,
+    "peanut_butter": 15
+   }
+  },
+  {
+   "id": "egg_toast",
+   "name": "Scrambled eggs on wholemeal toast",
+   "meal": "breakfast",
+   "ingredients": {
+    "wholemeal_bread": 70,
+    "eggs": 120,
+    "tomato": 80,
+    "cooking_oil": 5
+   }
+  },
+  {
+   "id": "yogurt_bowl",
+   "name": "Greek yogurt bowl with oats & banana",
+   "meal": "breakfast",
+   "ingredients": {
+    "greek_yogurt": 200,
+    "banana": 100,
+    "rolled_oats": 30
+   }
+  },
+  {
+   "id": "tofu_scramble",
+   "name": "Tofu scramble on toast",
+   "meal": "breakfast",
+   "ingredients": {
+    "firm_tofu": 150,
+    "wholemeal_bread": 70,
+    "spinach": 60,
+    "cooking_oil": 5
+   }
+  },
+  {
+   "id": "soy_oats",
+   "name": "Soy milk oats with banana",
+   "meal": "breakfast",
+   "ingredients": {
+    "rolled_oats": 60,
+    "soy_milk": 250,
+    "banana": 100
+   }
+  },
+  {
+   "id": "banana_soy_smoothie",
+   "name": "Banana soy milk smoothie",
+   "meal": "breakfast",
+   "ingredients": {
+    "soy_milk": 300,
+    "banana": 150
+   }
+  },
+  {
+   "id": "eggs_sweet_potato",
+   "name": "Boiled eggs with sweet potato",
+   "meal": "breakfast",
+   "ingredients": {
+    "eggs": 120,
+    "sweet_potato": 200
+   }
+  },
+  {
+   "id": "egg_porridge",
+   "name": "Rice porridge with egg & spinach",
+   "meal": "breakfast",
+   "ingredients": {
+    "white_rice": 50,
+    "eggs": 60,
+    "spinach": 60
+   }
+  },
+  {
+   "id": "chicken_rice_bowl",
+   "name": "Home chicken breast rice bowl with kai lan",
+   "meal": "main",
+   "ingredients": {
+    "chicken_breast": 150,
+    "white_rice": 90,
+    "kailan": 150,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "chicken_sweet_potato",
+   "name": "Chicken thigh, sweet potato & broccoli",
+   "meal": "main",
+   "ingredients": {
+    "chicken_thigh": 150,
+    "sweet_potato": 250,
+    "broccoli": 150,
+    "cooking_oil": 5
+   }
+  },
+  {
+   "id": "salmon_brown_rice",
+   "name": "Pan-fried salmon with brown rice & broccoli",
+   "meal": "main",
+   "ingredients": {
+    "salmon": 130,
+    "brown_rice": 80,
+    "broccoli": 150,
+    "cooking_oil": 5
+   }
+  },
+  {
+   "id": "tuna_fried_rice",
+   "name": "Tuna egg fried rice with mixed veg",
+   "meal": "main",
+   "ingredients": {
+    "tuna_can": 150,
+    "eggs": 60,
+    "white_rice": 80,
+    "mixed_veg": 150,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "beef_bee_hoon",
+   "name": "Beef bee hoon stir-fry with cabbage",
+   "meal": "main",
+   "ingredients": {
+    "beef_mince": 120,
+    "bee_hoon": 80,
+    "cabbage": 150,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "pork_potato",
+   "name": "Pork loin with potato & cabbage",
+   "meal": "main",
+   "ingredients": {
+    "pork_loin": 150,
+    "potato": 250,
+    "cabbage": 150,
+    "cooking_oil": 5
+   }
+  },
+  {
+   "id": "prawn_noodles_home",
+   "name": "Prawn egg-noodle stir-fry with kai lan",
+   "meal": "main",
+   "ingredients": {
+    "prawns": 150,
+    "egg_noodles": 80,
+    "kailan": 150,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "tofu_veg_rice",
+   "name": "Tofu & mixed veg with brown rice",
+   "meal": "main",
+   "ingredients": {
+    "firm_tofu": 200,
+    "brown_rice": 80,
+    "mixed_veg": 150,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "tempeh_rice",
+   "name": "Sambal-free tempeh with rice & spinach",
+   "meal": "main",
+   "ingredients": {
+    "tempeh": 150,
+    "white_rice": 80,
+    "spinach": 150,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "dal_rice",
+   "name": "Red lentil dal with rice",
+   "meal": "main",
+   "ingredients": {
+    "red_lentils": 80,
+    "white_rice": 70,
+    "tomato": 100,
+    "spinach": 100,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "chickpea_curry",
+   "name": "Chickpea & potato curry with brown rice",
+   "meal": "main",
+   "ingredients": {
+    "chickpeas": 240,
+    "potato": 150,
+    "tomato": 100,
+    "brown_rice": 60,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "egg_tofu_stirfry",
+   "name": "Egg & tofu stir-fry with rice",
+   "meal": "main",
+   "ingredients": {
+    "eggs": 120,
+    "firm_tofu": 150,
+    "white_rice": 80,
+    "cabbage": 150,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "fish_potato",
+   "name": "Baked fish fillet with potato & broccoli",
+   "meal": "main",
+   "ingredients": {
+    "fish_fillet": 180,
+    "potato": 250,
+    "broccoli": 150,
+    "cooking_oil": 10
+   }
+  },
+  {
+   "id": "banana_pb",
+   "name": "Banana with peanut butter",
+   "meal": "snack",
+   "ingredients": {
+    "banana": 120,
+    "peanut_butter": 20
+   }
+  },
+  {
+   "id": "yogurt_snack",
+   "name": "Greek yogurt",
+   "meal": "snack",
+   "ingredients": {
+    "greek_yogurt": 170
+   }
+  },
+  {
+   "id": "apple_almonds",
+   "name": "Apple & almonds",
+   "meal": "snack",
+   "ingredients": {
+    "apple": 180,
+    "almonds": 25
+   }
+  },
+  {
+   "id": "milk_glass",
+   "name": "Glass of low-fat milk",
+   "meal": "snack",
+   "ingredients": {
+    "milk_lowfat": 300
+   }
+  },
+  {
+   "id": "boiled_eggs",
+   "name": "Two hard-boiled eggs",
+   "meal": "snack",
+   "ingredients": {
+    "eggs": 120
+   }
+  },
+  {
+   "id": "soy_milk_banana",
+   "name": "Soy milk & banana",
+   "meal": "snack",
+   "ingredients": {
+    "soy_milk": 300,
+    "banana": 120
+   }
+  },
+  {
+   "id": "chicken_broccoli",
+   "name": "Steamed chicken breast with broccoli (low carb)",
+   "meal": "main",
+   "ingredients": {
+    "chicken_breast": 200,
+    "broccoli": 200,
+    "cooking_oil": 5
+   }
+  },
+  {
+   "id": "tofu_egg_soup",
+   "name": "Tofu, egg & spinach soup",
+   "meal": "main",
+   "ingredients": {
+    "firm_tofu": 200,
+    "eggs": 60,
+    "spinach": 150
+   }
+  },
+  {
+   "id": "tempeh_veg",
+   "name": "Tempeh & mixed veg stir-fry (low carb)",
+   "meal": "main",
+   "ingredients": {
+    "tempeh": 200,
+    "mixed_veg": 200,
+    "cooking_oil": 5
+   }
+  },
+  {
+   "id": "fish_veg_soup",
+   "name": "Fish fillet & cabbage soup",
+   "meal": "main",
+   "ingredients": {
+    "fish_fillet": 200,
+    "cabbage": 200,
+    "tomato": 100
+   }
+  },
+  {
+   "id": "edamame_snack",
+   "name": "Edamame",
+   "meal": "snack",
+   "ingredients": {
+    "edamame": 150
+   }
+  },
+  {
+   "id": "tuna_sandwich",
+   "name": "Tuna sandwich",
+   "meal": "snack",
+   "ingredients": {
+    "tuna_can": 150,
+    "wholemeal_bread": 70
+   }
+  }
+ ],
+ "hawker_options": [
+  "chicken_rice_steamed",
+  "fish_soup",
+  "yong_tau_foo",
+  "wanton_mee",
+  "thunder_tea_rice",
+  "ban_mian",
+  "economy_rice_2v1m",
+  "bak_chor_mee",
+  "fishball_noodle_soup",
+  "thosai",
+  "beef_hor_fun",
+  "duck_rice"
+ ]
+}

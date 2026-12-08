@@ -1,0 +1,470 @@
+"""The full meal pipeline.
+
+1. The model recognises the dish and its parts (recognition.py) - no numbers.
+2. The dish is looked up in the food database for kcal/macros per serving.
+3. Portion is estimated from the photo, then confirmed with a quick question.
+4. Packaged food is read from its label or barcode instead of being guessed.
+5. The user's answers and corrections are remembered (Memory) so their usual
+   meals get more accurate and need fewer questions over time.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import urllib.error
+import urllib.request
+from collections import Counter
+from datetime import date
+
+from pydantic import BaseModel, Field
+
+from ..models import FoodEntry, Macros, Memory
+from ..storage import new_id
+from .food_db import PORTION_FACTORS, FoodDB, load_db
+from .recognition import LabelFacts, Recogniser
+
+PORTION_CV_CONFIRMED = 0.08
+PORTION_CV_GUESSED = 0.20
+LABEL_CV = 0.10
+MODEL_GUESS_CV = 0.45
+MAX_ADDON_QUESTIONS = 2
+HPB_LIVE_MIN_SCORE = 0.75
+HPB_LIVE_CV = 0.25
+
+
+class Question(BaseModel):
+    key: str  # "portion" | "quantity" | "addon:<id>" | "amount"
+    text: str
+    options: list[str] = Field(default_factory=list)
+    default: str | float | bool | None = None
+
+
+class ItemEstimate(BaseModel):
+    label: str
+    recognised_as: str | None = None  # the model's own name for it (key for name corrections)
+    source: str  # database | label | barcode | model_guess
+    db_id: str | None = None
+    portion: str = "regular"
+    quantity: float = 1
+    addons: list[str] = Field(default_factory=list)
+    macros: Macros = Field(default_factory=Macros)
+    cv: float = 0.25
+    kcal_low: float = 0
+    kcal_high: float = 0
+    questions: list[Question] = Field(default_factory=list)
+    used_memory: bool = False
+    notes: list[str] = Field(default_factory=list)
+    allergen_warnings: list[str] = Field(default_factory=list)
+    label_facts: LabelFacts | None = None
+    amount: float | None = None  # g/ml consumed for packaged food
+    confirmed: bool = False
+
+
+class MealEstimate(BaseModel):
+    items: list[ItemEstimate]
+    total: Macros = Field(default_factory=Macros)
+    kcal_low: float = 0
+    kcal_high: float = 0
+    notes: list[str] = Field(default_factory=list)
+
+    @property
+    def questions(self) -> list[tuple[int, Question]]:
+        return [(i, q) for i, it in enumerate(self.items) for q in it.questions]
+
+    def summary(self) -> str:
+        lines = []
+        for it in self.items:
+            m = it.macros
+            lines.append(
+                f"- {it.label}: ~{m.kcal:.0f} kcal (range {it.kcal_low:.0f}-{it.kcal_high:.0f}), "
+                f"P {m.protein_g:.0f} g / C {m.carbs_g:.0f} g / F {m.fat_g:.0f} g  [{it.source}]"
+            )
+            lines += [f"    note: {n}" for n in it.notes]
+            lines += [f"    WARNING: {w}" for w in it.allergen_warnings]
+        t = self.total
+        lines.append(
+            f"Total: ~{t.kcal:.0f} kcal (range {self.kcal_low:.0f}-{self.kcal_high:.0f}), "
+            f"P {t.protein_g:.0f} g / C {t.carbs_g:.0f} g / F {t.fat_g:.0f} g"
+        )
+        return "\n".join(lines)
+
+
+def _range(kcal: float, cv: float) -> tuple[float, float]:
+    """~68% interval (one standard deviation), never negative."""
+    return max(0.0, round(kcal * (1 - cv))), round(kcal * (1 + cv))
+
+
+class MealPipeline:
+    def __init__(
+        self,
+        recogniser: Recogniser,
+        db: FoodDB | None = None,
+        memory: Memory | None = None,
+        allergies: list[str] | None = None,
+        barcode_lookup=None,
+        hpb=None,
+    ):
+        """hpb: an HPBClient for looking up dishes missing from our table (None = off)."""
+        self.rec = recogniser
+        self.hpb = hpb
+        self.db = db or load_db()
+        self.memory = memory if memory is not None else Memory()
+        self.allergies = set(allergies or [])
+        self.barcode_lookup = barcode_lookup or lookup_open_food_facts
+
+    # ------------------------------------------------------------------ analyse
+    def analyse(
+        self,
+        text: str | None = None,
+        image: bytes | None = None,
+        label_text: str | None = None,
+        label_image: bytes | None = None,
+        barcode: str | None = None,
+    ) -> MealEstimate:
+        """Return a draft estimate plus the clarifying questions to ask."""
+        if label_text or label_image or barcode:
+            return self._packaged(text, label_text, label_image, barcode)
+
+        rec = self.rec.recognise(text, image)
+        if rec.is_packaged:
+            if rec.barcode:
+                return self._packaged(rec.packaged_name or text, None, None, rec.barcode)
+            # Do not guess packaged food: ask for the label.
+            item = ItemEstimate(
+                label=rec.packaged_name or (text or "packaged food"),
+                source="label",
+                notes=["Packaged food: please photograph or type the nutrition label (or the barcode)."],
+                questions=[Question(key="label", text="Can you send a photo of the nutrition label or the barcode?")],
+            )
+            return MealEstimate(items=[item], notes=["Waiting for the nutrition label."])
+
+        items: list[ItemEstimate] = []
+        for r in rec.items:
+            db_id = self.memory.name_aliases.get(r.name.lower().strip()) or r.db_id
+            dish = self.db.get(db_id) if db_id else None
+            if dish is None:
+                match = self.db.best(r.name)
+                dish = match.dish if match else None
+            live_note = None
+            if dish is None and self.hpb is not None:
+                dish, live_note = self._hpb_lookup(r.name)
+            if dish is None:
+                items.append(self._model_guess(r.name, text, image))
+                continue
+
+            corr = self.memory.dish_corrections.get(dish.id)
+            portion = r.portion
+            quantity = r.quantity if dish.counted else 1
+            addons = [a for a in r.visible_addons if a in dish.addons]
+            used_memory = False
+            if corr and corr.usual_portion and not dish.counted:
+                portion, used_memory = corr.usual_portion, True
+            if corr and corr.usual_quantity and dish.counted and r.quantity <= 1:
+                quantity, used_memory = corr.usual_quantity, True
+            if corr and corr.usual_addons is not None:
+                addons = sorted(set(addons) | set(corr.usual_addons))
+                used_memory = True
+
+            it = ItemEstimate(label=dish.name, recognised_as=r.name, source="hpb_live" if live_note else "database",
+                              db_id=dish.id, portion=portion, quantity=quantity, addons=addons, used_memory=used_memory)
+            if live_note:
+                it.notes.append(live_note)
+            if r.confidence < 0.5:
+                it.notes.append(f"Recognition confidence is low ({r.confidence:.0%}); please confirm it is {dish.name}.")
+            it.questions = self._questions(dish, it, corr)
+            self._compute(it, confirmed=False)
+            items.append(it)
+        return self._total(MealEstimate(items=items, notes=[rec.notes] if rec.notes else []))
+
+    def _questions(self, dish, it: ItemEstimate, corr) -> list[Question]:
+        qs: list[Question] = []
+        settled = corr is not None and corr.usual_portion is not None and corr.usual_addons is not None
+        if settled:
+            return [Question(key="usual", text=f"Same as your usual {dish.name} ({self._describe(it)})?",
+                             options=["yes", "no"], default="yes")]
+        if dish.counted:
+            qs.append(Question(key="quantity", text=f"How many ({dish.serving_desc} each)?", default=it.quantity))
+        else:
+            qs.append(Question(key="portion", text="Regular or large?", options=list(PORTION_FACTORS), default=it.portion))
+        ranked = sorted(dish.addons, key=lambda a: (a not in it.addons, dish.addons.index(a)))
+        for a in ranked[:MAX_ADDON_QUESTIONS]:
+            addon = self.db.addons.get(a)
+            if addon:
+                qs.append(Question(key=f"addon:{a}", text=addon.question, options=["yes", "no"], default=a in it.addons))
+        return qs
+
+    def _describe(self, it: ItemEstimate) -> str:
+        dish = self.db.get(it.db_id or "")
+        parts = [f"x{it.quantity:g}" if dish and dish.counted else it.portion]
+        parts += [self.db.addons[a].label.lower() for a in it.addons if a in self.db.addons]
+        return ", ".join(parts)
+
+    def _hpb_lookup(self, name: str):
+        """Dish not in our table: search HPB SG FoodID, take a confident match, and keep it
+        (in the table and in memory) so it resolves offline next time."""
+        from .food_db import Dish, save_live_dish
+        from .hpb import HPBError, best_matches, serving_values
+
+        try:
+            cands = best_matches(self.hpb, name, [])
+            if not cands or cands[0][0] < HPB_LIVE_MIN_SCORE:
+                return None, None
+            score, item = cands[0]
+            v = serving_values(self.hpb.details(item["crId"]))
+        except (HPBError, ValueError, KeyError):
+            return None, None
+        dish = Dish(
+            id=f"hpb_{item['crId'].lower()}", name=item["name"], aliases=[name.lower()],
+            category=item.get("l2Category") or "hpb", unit="portion", serving_desc=v["portion_text"] or "1 serving",
+            serving_g=v["serving_g"], macros=Macros(kcal=v["kcal"], protein_g=v["protein_g"], carbs_g=v["carbs_g"],
+                                                    fat_g=v["fat_g"]),
+            allergens=[], contains=[], addons=[], cv=HPB_LIVE_CV, price_sgd=0.0, source=v["source"],
+            hpb_crid=item["crId"], hpb_description=v.get("description", ""),
+        )
+        if self.db.get(dish.id) is None:
+            self.db.add(dish)
+            save_live_dish(dish)
+        self.remember_name(name, dish.id)
+        note = (f"Not in our table - matched to HPB SG FoodID '{item['name']}' ({v['portion_text']}, "
+                f"match {score:.0%}). No allergen information for this dish: check with the stall if you have allergies.")
+        return dish, note
+
+    def _model_guess(self, name: str, text: str | None, image: bytes | None) -> ItemEstimate:
+        """Not in the database: fall back to the model's own number, clearly flagged."""
+        it = ItemEstimate(label=name, source="model_guess", cv=MODEL_GUESS_CV)
+        try:
+            g = self.rec.model_only(f"{name} (from: {text})" if text else name, image)
+            it.macros = Macros(kcal=g.kcal, protein_g=g.protein_g, carbs_g=g.carbs_g, fat_g=g.fat_g)
+            it.notes.append("Not in the food database - this number is the model's guess and may be far off. "
+                            "Tell me what it was or the actual calories to improve it.")
+        except Exception:
+            it.notes.append("Not in the food database and no model available - please enter calories manually.")
+        it.kcal_low, it.kcal_high = _range(it.macros.kcal, it.cv)
+        return it
+
+    # ------------------------------------------------------------------ packaged
+    def _packaged(self, text, label_text, label_image, barcode) -> MealEstimate:
+        facts: LabelFacts | None = None
+        source = "label"
+        if barcode:
+            facts = self._facts_from_cache(barcode) or self.barcode_lookup(barcode)
+            source = "barcode"
+            if facts:
+                self.memory.packaged[barcode] = facts.model_dump()
+        if facts is None and (label_text or label_image):
+            facts = self.rec.read_label(label_text, label_image)
+            source = "label"
+            if barcode:
+                self.memory.packaged[barcode] = facts.model_dump()
+        if facts is None:
+            it = ItemEstimate(label=text or f"barcode {barcode}", source="barcode",
+                              notes=["Barcode not found - please photograph the nutrition label."],
+                              questions=[Question(key="label", text="Can you send the nutrition label?")])
+            return MealEstimate(items=[it])
+        it = ItemEstimate(label=facts.product or (text or "packaged food"), source=source, cv=LABEL_CV, label_facts=facts)
+        default_amount = facts.serving_size or facts.package_size or 100
+        it.amount = default_amount
+        it.questions = [Question(
+            key="amount",
+            text=f"How much did you have, in {facts.unit}? (serving {facts.serving_size or '?'}{facts.unit}, "
+                 f"pack {facts.package_size or '?'}{facts.unit})",
+            default=default_amount)]
+        self._compute_label(it)
+        return self._total(MealEstimate(items=[it]))
+
+    def _facts_from_cache(self, barcode: str) -> LabelFacts | None:
+        raw = self.memory.packaged.get(barcode)
+        return LabelFacts.model_validate(raw) if raw else None
+
+    def _compute_label(self, it: ItemEstimate) -> None:
+        f = it.label_facts
+        amount = it.amount or 0
+        if f.kcal_per_100 is not None:
+            k = amount / 100
+            it.macros = Macros(kcal=f.kcal_per_100 * k, protein_g=(f.protein_per_100 or 0) * k,
+                               carbs_g=(f.carbs_per_100 or 0) * k, fat_g=(f.fat_per_100 or 0) * k)
+        elif f.kcal_per_serving is not None:
+            k = amount / f.serving_size if f.serving_size else 1
+            it.macros = Macros(kcal=f.kcal_per_serving * k, protein_g=(f.protein_per_serving or 0) * k,
+                               carbs_g=(f.carbs_per_serving or 0) * k, fat_g=(f.fat_per_serving or 0) * k)
+        else:
+            it.notes.append("Could not read energy from the label - please type it.")
+        it.macros = it.macros.rounded()
+        it.kcal_low, it.kcal_high = _range(it.macros.kcal, it.cv)
+
+    # ------------------------------------------------------------------ compute
+    def _compute(self, it: ItemEstimate, confirmed: bool) -> None:
+        dish = self.db.get(it.db_id)
+        macros = self.db.compute(dish, it.portion, it.quantity, it.addons)
+        corr = self.memory.dish_corrections.get(dish.id)
+        if corr and abs(corr.kcal_factor - 1) > 0.01:
+            macros = macros.scale(corr.kcal_factor)
+            it.notes.append(f"Adjusted x{corr.kcal_factor:.2f} from your past corrections for this dish.")
+        portion_cv = PORTION_CV_CONFIRMED if confirmed else PORTION_CV_GUESSED
+        it.cv = round(math.sqrt(dish.cv**2 + portion_cv**2), 3)
+        it.macros = macros.rounded()
+        it.kcal_low, it.kcal_high = _range(it.macros.kcal, it.cv)
+        bad = self.db.allergens_of(dish, it.addons) & self.allergies
+        it.allergen_warnings = [f"{dish.name} usually contains {a.replace('_', ' ')} - you listed this allergy."
+                                for a in sorted(bad)]
+        it.confirmed = confirmed
+
+    def _total(self, est: MealEstimate) -> MealEstimate:
+        total = Macros()
+        var = 0.0
+        for it in est.items:
+            total = total + it.macros
+            var += (it.macros.kcal * it.cv) ** 2  # items treated as independent
+        est.total = total.rounded()
+        sd = math.sqrt(var)
+        est.kcal_low, est.kcal_high = max(0, round(total.kcal - sd)), round(total.kcal + sd)
+        return est
+
+    # ------------------------------------------------------------------ finalize
+    def finalize(self, est: MealEstimate, answers: dict[int, dict] | None = None, remember: bool = True) -> MealEstimate:
+        """Apply the user's answers. answers = {item_index: {"portion": "large", "quantity": 3,
+        "addons": {"egg": True}, "amount": 250, "usual": "yes"}}. Missing answers keep the defaults."""
+        answers = answers or {}
+        for i, it in enumerate(est.items):
+            a = answers.get(i, {})
+            if it.source in ("label", "barcode"):
+                if it.label_facts is not None:
+                    if a.get("amount") is not None:
+                        it.amount = float(a["amount"])
+                    self._compute_label(it)
+                    it.confirmed = True
+                it.questions = []
+                continue
+            if it.source == "model_guess":
+                if a.get("kcal") is not None:
+                    it.macros = Macros(kcal=float(a["kcal"]), protein_g=float(a.get("protein_g", 0)),
+                                       carbs_g=float(a.get("carbs_g", 0)), fat_g=float(a.get("fat_g", 0)))
+                    it.source, it.cv = "manual", 0.1
+                    it.kcal_low, it.kcal_high = _range(it.macros.kcal, it.cv)
+                it.questions = []
+                continue
+            dish = self.db.get(it.db_id)
+            if a.get("db_id") and self.db.get(a["db_id"]):
+                if remember:
+                    self.remember_name(it.recognised_as or it.label, a["db_id"])
+                dish = self.db.get(a["db_id"])
+                it.db_id, it.label = dish.id, dish.name
+                it.addons = [x for x in it.addons if x in dish.addons]
+            said_no = str(a.get("usual", "yes")).lower() == "no"
+            if said_no and not any(k in a for k in ("portion", "quantity", "addons", "db_id")):
+                # Not their usual, but no details given: log the default, flag it, don't learn from it.
+                it.notes.append("You said this differed from your usual - tell me the portion/add-ons to correct it.")
+                self._compute(it, confirmed=False)
+                it.questions = []
+                continue
+            if "portion" in a and a["portion"] in PORTION_FACTORS:
+                it.portion = a["portion"]
+            if "quantity" in a:
+                it.quantity = max(0.0, float(a["quantity"]))
+            if "addons" in a:
+                chosen = set(it.addons)
+                for addon_id, yes in a["addons"].items():
+                    if yes is True or str(yes).lower() in ("yes", "y", "true", "1"):
+                        chosen.add(addon_id)
+                    else:
+                        chosen.discard(addon_id)
+                it.addons = sorted(x for x in chosen if x in self.db.addons)
+            it.notes = [n for n in it.notes if not n.startswith("Adjusted x")]
+            self._compute(it, confirmed=True)
+            it.questions = []
+            if remember:
+                self.remember_answers(dish.id, it.portion, it.quantity if dish.counted else None, it.addons)
+        return self._total(est)
+
+    # ------------------------------------------------------------------ memory
+    def remember_answers(self, db_id: str, portion: str, quantity: float | None, addons: list[str]) -> None:
+        from ..models import Correction
+
+        corr = self.memory.dish_corrections.setdefault(db_id, Correction())
+        key = json.dumps({"p": portion, "q": quantity, "a": sorted(addons)})
+        corr.portion_history = (corr.portion_history + [key])[-5:]
+        common, n = Counter(corr.portion_history).most_common(1)[0]
+        if n >= 2:  # the same answer at least twice in the last five -> it's their usual
+            c = json.loads(common)
+            corr.usual_portion, corr.usual_quantity, corr.usual_addons = c["p"], c["q"], c["a"]
+        else:
+            corr.usual_portion = corr.usual_quantity = corr.usual_addons = None
+
+    def remember_name(self, recognised: str, db_id: str) -> None:
+        self.memory.name_aliases[recognised.lower().strip()] = db_id
+
+    def correct_kcal(self, db_id: str, estimated_kcal: float, actual_kcal: float) -> float:
+        """User says the real number was different (e.g. from the stall's sign).
+        Learn a personal scale factor for this dish (exponential moving average)."""
+        from ..models import Correction
+
+        if estimated_kcal <= 0 or actual_kcal <= 0:
+            raise ValueError("calories must be positive")
+        corr = self.memory.dish_corrections.setdefault(db_id, Correction())
+        base = estimated_kcal / corr.kcal_factor
+        ratio = min(2.0, max(0.5, actual_kcal / base))
+        alpha = 0.5 if corr.n_factor_updates else 1.0
+        corr.kcal_factor = round((1 - alpha) * corr.kcal_factor + alpha * ratio, 3)
+        corr.n_factor_updates += 1
+        return corr.kcal_factor
+
+    # ------------------------------------------------------------------ log
+    def to_entries(self, est: MealEstimate, day: date, meal: str = "meal") -> list[FoodEntry]:
+        out = []
+        for it in est.items:
+            if it.macros.kcal <= 0 and it.source in ("label", "barcode") and it.label_facts is None:
+                continue  # still waiting for a label
+            out.append(FoodEntry(
+                id=new_id(), day=day, meal=meal, description=it.label,
+                source=it.source if it.source in ("database", "hpb_live", "label", "barcode", "model_guess", "manual") else "manual",
+                db_id=it.db_id, recognised_as=it.recognised_as, portion=it.portion, quantity=it.quantity,
+                addons=it.addons,
+                macros=it.macros, kcal_low=it.kcal_low, kcal_high=it.kcal_high,
+                allergen_warnings=it.allergen_warnings,
+            ))
+        return out
+
+
+def lookup_open_food_facts(barcode: str, timeout: float = 6.0) -> LabelFacts | None:
+    """Barcode lookup in the public Open Food Facts database (no personal data sent)."""
+    if not barcode.isdigit():
+        return None
+    url = f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
+    req = urllib.request.Request(url, headers={"User-Agent": "sc6117-nutrition-agent/0.1"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return None
+    if data.get("status") != 1:
+        return None
+    p = data.get("product", {})
+    n = p.get("nutriments", {})
+    kcal = n.get("energy-kcal_100g")
+    if kcal is None and n.get("energy_100g") is not None:
+        kcal = float(n["energy_100g"]) / 4.184
+    if kcal is None:
+        return None
+
+    def f(k):
+        v = n.get(k)
+        try:
+            return float(v) if v is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def grams(s):
+        try:
+            return float("".join(ch for ch in str(s).split()[0] if ch.isdigit() or ch == "."))
+        except (ValueError, IndexError):
+            return None
+
+    unit = "ml" if "ml" in str(p.get("quantity", "")).lower() else "g"
+    return LabelFacts(
+        product=p.get("product_name") or f"barcode {barcode}",
+        kcal_per_100=float(kcal), protein_per_100=f("proteins_100g"), carbs_per_100=f("carbohydrates_100g"),
+        fat_per_100=f("fat_100g"), serving_size=grams(p.get("serving_size")) if p.get("serving_size") else None,
+        kcal_per_serving=None, protein_per_serving=None, carbs_per_serving=None, fat_per_serving=None,
+        package_size=grams(p.get("quantity")) if p.get("quantity") else None, unit=unit,
+    )

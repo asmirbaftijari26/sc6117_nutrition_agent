@@ -1,0 +1,60 @@
+name,pattern,equipment,level,compound,lower_body,increment_kg,muscles
+Barbell Back Squat,squat,barbell|rack,intermediate,1,1,5,quads|glutes
+Barbell Front Squat,squat,barbell|rack,advanced,1,1,5,quads|glutes|core
+Leg Press,squat,machine,beginner,1,1,10,quads|glutes
+Goblet Squat,squat,dumbbell,beginner,1,1,2,quads|glutes
+Kettlebell Goblet Squat,squat,kettlebell,beginner,1,1,4,quads|glutes
+Bodyweight Squat,squat,bodyweight,beginner,1,1,0,quads|glutes
+Conventional Deadlift,hinge,barbell,intermediate,1,1,5,hamstrings|glutes|back
+Romanian Deadlift,hinge,barbell,beginner,1,1,5,hamstrings|glutes
+Dumbbell Romanian Deadlift,hinge,dumbbell,beginner,1,1,2,hamstrings|glutes
+Kettlebell Swing,hinge,kettlebell,beginner,1,1,4,hamstrings|glutes
+Barbell Hip Thrust,hinge,barbell|bench,intermediate,1,1,5,glutes
+Glute Bridge,hinge,bodyweight,beginner,1,1,0,glutes|hamstrings
+Bulgarian Split Squat,lunge,dumbbell|bench,intermediate,1,1,2,quads|glutes
+Dumbbell Split Squat,lunge,dumbbell,beginner,1,1,2,quads|glutes
+Reverse Lunge,lunge,bodyweight,beginner,1,1,0,quads|glutes
+Lying Leg Curl,knee_flexion,machine,beginner,0,1,5,hamstrings
+Band Leg Curl,knee_flexion,band,beginner,0,1,0,hamstrings
+Nordic Curl,knee_flexion,bodyweight,advanced,0,1,0,hamstrings
+Standing Calf Raise,calves,bodyweight,beginner,0,1,0,calves
+Machine Calf Raise,calves,machine,beginner,0,1,5,calves
+Barbell Bench Press,h_push,barbell|bench|rack,intermediate,1,0,2.5,chest|triceps|shoulders
+Dumbbell Bench Press,h_push,dumbbell|bench,beginner,1,0,2,chest|triceps|shoulders
+Machine Chest Press,h_push,machine,beginner,1,0,5,chest|triceps
+Dumbbell Floor Press,h_push,dumbbell,beginner,1,0,2,chest|triceps
+Push-up,h_push,bodyweight,beginner,1,0,0,chest|triceps|shoulders
+Barbell Overhead Press,v_push,barbell,intermediate,1,0,2.5,shoulders|triceps
+Seated Dumbbell Shoulder Press,v_push,dumbbell|bench,beginner,1,0,2,shoulders|triceps
+Standing Dumbbell Press,v_push,dumbbell,beginner,1,0,2,shoulders|triceps
+Machine Shoulder Press,v_push,machine,beginner,1,0,5,shoulders|triceps
+Pike Push-up,v_push,bodyweight,intermediate,1,0,0,shoulders|triceps
+Band Overhead Press,v_push,band,beginner,1,0,0,shoulders|triceps
+Barbell Row,h_pull,barbell,intermediate,1,0,2.5,back|biceps
+One-arm Dumbbell Row,h_pull,dumbbell,beginner,1,0,2,back|biceps
+Seated Cable Row,h_pull,cable,beginner,1,0,5,back|biceps
+Inverted Row,h_pull,bodyweight,beginner,1,0,0,back|biceps
+Band Row,h_pull,band,beginner,1,0,0,back|biceps
+Pull-up,v_pull,pullup_bar,intermediate,1,0,0,back|biceps
+Band-assisted Pull-up,v_pull,pullup_bar|band,beginner,1,0,0,back|biceps
+Lat Pulldown,v_pull,cable,beginner,1,0,5,back|biceps
+Band Lat Pulldown,v_pull,band,beginner,1,0,0,back|biceps
+Cable Fly,chest_iso,cable,beginner,0,0,2.5,chest
+Dumbbell Fly,chest_iso,dumbbell|bench,beginner,0,0,1,chest
+Dumbbell Lateral Raise,lateral_raise,dumbbell,beginner,0,0,1,shoulders
+Cable Lateral Raise,lateral_raise,cable,beginner,0,0,2.5,shoulders
+Band Lateral Raise,lateral_raise,band,beginner,0,0,0,shoulders
+Face Pull,rear_delt,cable,beginner,0,0,2.5,rear delts|upper back
+Band Pull-apart,rear_delt,band,beginner,0,0,0,rear delts|upper back
+Dumbbell Reverse Fly,rear_delt,dumbbell,beginner,0,0,1,rear delts|upper back
+Dumbbell Curl,biceps,dumbbell,beginner,0,0,1,biceps
+Barbell Curl,biceps,barbell,beginner,0,0,2.5,biceps
+Cable Curl,biceps,cable,beginner,0,0,2.5,biceps
+Band Curl,biceps,band,beginner,0,0,0,biceps
+Cable Triceps Pushdown,triceps,cable,beginner,0,0,2.5,triceps
+Dumbbell Overhead Triceps Extension,triceps,dumbbell,beginner,0,0,1,triceps
+Close-grip Push-up,triceps,bodyweight,beginner,0,0,0,triceps|chest
+Plank,core,bodyweight,beginner,0,0,0,core
+Dead Bug,core,bodyweight,beginner,0,0,0,core
+Cable Crunch,core,cable,beginner,0,0,2.5,core
+Hanging Knee Raise,core,pullup_bar,intermediate,0,0,0,core

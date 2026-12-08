@@ -1,0 +1,24 @@
+id,label,question,kcal,protein_g,carbs_g,fat_g,allergens,contains,hpb_crid,source
+egg,Fried egg,Did it come with an egg?,91.0,6.1,0.5,7.1,egg,egg,F01050005,"HPB SG FoodID F01050005 (Lab Analysis, 2025)"
+extra_chicken,Extra chicken (~100 g),Extra chicken?,172,25,0,8,,chicken,,approximation (not HPB)
+extra_meat,Extra meat (~100 g),Extra meat?,172,22,0,9,,pork,,approximation (not HPB)
+extra_rice,Extra rice (+1/2 bowl),Extra rice?,130.0,2.7,28.2,0.3,,,F05090006,"HPB SG FoodID F05090006 (Borrowed, 2025)"
+less_rice,Less rice (-1/2 bowl),Less rice?,-130.0,-2.7,-28.2,-0.3,,,F05090006,"HPB SG FoodID F05090006 (Borrowed, 2025)"
+extra_noodles,Extra noodles (+1/2 portion),Extra noodles?,190,6,38,2,wheat|egg,egg,,approximation (not HPB)
+less_gravy,Less gravy / left the soup,Did you leave most of the gravy/soup?,-120,-2,-6,-10,,,,approximation (not HPB)
+extra_gravy,Extra curry/gravy,Extra curry or gravy poured over?,80,1,4,7,,,,approximation (not HPB)
+extra_sambal,Extra sambal (1 tbsp),Extra sambal?,60,0.5,3,5,shellfish|fish,shellfish,,approximation (not HPB)
+fried_chicken_wing,Fried chicken wing,Did it come with a fried chicken wing?,183.0,15.1,3.9,11.7,wheat,chicken,F11020033,"HPB SG FoodID F11020033 (Lab Analysis, 2025)"
+tau_kwa,Braised tau kwa (1 piece),Add a piece of braised tau kwa?,80,8,2,5,soy,,,approximation (not HPB)
+no_cockles,No cockles,Without cockles?,-15,-3,0,0,,,,approximation (not HPB)
+fried_fish,Fried fish instead of sliced,Was the fish fried?,150,2,10,11,wheat,fish,,approximation (not HPB)
+fried_items,Fried items (3 pcs),Did you pick 3 or more fried items?,150,3,8,12,wheat|soy,,,approximation (not HPB)
+white_rice,Bowl of white rice,Did you have a bowl of rice with it?,260.0,5.4,56.4,0.6,,,F05090006,"HPB SG FoodID F05090006 (Borrowed, 2025)"
+youtiao,You tiao (1 pair),Did you have you tiao with it?,452.0,9.1,49.9,23.3,wheat,,F11090069,"HPB SG FoodID F11090069 (Lab Analysis, 2025)"
+mantou,Fried mantou (2 pcs),Did you have fried mantou?,220,5,36,7,wheat|milk,dairy,,approximation (not HPB)
+peanut_sauce,Peanut sauce (1 serving),Did you have the peanut sauce?,150,5,8,11,peanut,,,approximation (not HPB)
+ketupat,Ketupat (1 piece),Did you have ketupat?,87.0,2.2,19.8,0.0,,,F05100063,"HPB SG FoodID F05100063 (Lab Analysis, 2010)"
+curry_dip,Curry dip (small bowl),Did you have the curry dip?,80,2,4,6,,,,approximation (not HPB)
+soft_boiled_eggs,Soft-boiled eggs (2),Did you have the two soft-boiled eggs?,138.0,12.1,0.7,9.2,egg,egg,F01060006,"HPB SG FoodID F01060006 (Borrowed, 2025)"
+roti_prata_plain,Plain prata (1 piece),Did you have a prata with it?,246.0,6.3,35.4,8.5,wheat|milk,dairy,F05030010,"HPB SG FoodID F05030010 (Lab Analysis, 2025)"
+less_sugar,Less sugar (siew dai),Was it less sugar (siew dai)?,-40,0,-10,0,,,,approximation (not HPB)

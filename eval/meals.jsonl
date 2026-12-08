@@ -1,0 +1,36 @@
+{"id": "h01", "kind": "hawker", "text": "plate of steamed chicken rice with cucumber", "image": null, "db_id": "chicken_rice_steamed", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h02", "kind": "hawker", "text": "big plate of roasted chicken rice, fried egg on top", "image": null, "db_id": "chicken_rice_roasted", "portion": "large", "quantity": 1, "addons": ["egg"]}
+{"id": "h03", "kind": "hawker", "text": "nasi lemak with fried chicken wing, egg, ikan bilis and peanuts", "image": null, "db_id": "nasi_lemak", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h04", "kind": "hawker", "text": "char kway teow, normal plate", "image": null, "db_id": "char_kway_teow", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h05", "kind": "hawker", "text": "big bowl of laksa", "image": null, "db_id": "laksa", "portion": "large", "quantity": 1, "addons": []}
+{"id": "h06", "kind": "hawker", "text": "bak chor mee dry, added extra meat", "image": null, "db_id": "bak_chor_mee", "portion": "regular", "quantity": 1, "addons": ["extra_meat"]}
+{"id": "h07", "kind": "hawker", "text": "wanton mee dry with char siew", "image": null, "db_id": "wanton_mee", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h08", "kind": "hawker", "text": "fishball noodle soup with mee pok", "image": null, "db_id": "fishball_noodle_soup", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h09", "kind": "hawker", "text": "cai png: rice, two veg and sweet and sour pork, curry poured over", "image": null, "db_id": "economy_rice_2v1m", "portion": "regular", "quantity": 1, "addons": ["extra_gravy"]}
+{"id": "h10", "kind": "hawker", "text": "two kosong prata with fish curry", "image": null, "db_id": "roti_prata_plain", "portion": "regular", "quantity": 2, "addons": ["curry_dip"]}
+{"id": "h11", "kind": "hawker", "text": "one egg prata", "image": null, "db_id": "roti_prata_egg", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h12", "kind": "hawker", "text": "10 sticks of chicken satay with peanut sauce", "image": null, "db_id": "satay_chicken", "portion": "regular", "quantity": 10, "addons": ["peanut_sauce"]}
+{"id": "h13", "kind": "hawker", "text": "roast duck rice", "image": null, "db_id": "duck_rice", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h14", "kind": "hawker", "text": "fried hokkien prawn mee with sambal and lime", "image": null, "db_id": "hokkien_mee", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h15", "kind": "hawker", "text": "mamak mee goreng", "image": null, "db_id": "mee_goreng", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h16", "kind": "hawker", "text": "yong tau foo soup with bee hoon, 7 pieces", "image": null, "db_id": "yong_tau_foo", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h17", "kind": "hawker", "text": "sliced fish bee hoon soup, clear", "image": null, "db_id": "fish_soup", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h18", "kind": "hawker", "text": "chicken briyani", "image": null, "db_id": "chicken_briyani", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h19", "kind": "hawker", "text": "white fried carrot cake", "image": null, "db_id": "carrot_cake_white", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h20", "kind": "hawker", "text": "kaya toast set with two soft boiled eggs", "image": null, "db_id": "kaya_toast", "portion": "regular", "quantity": 1, "addons": ["soft_boiled_eggs"]}
+{"id": "h21", "kind": "hawker", "text": "a cup of kopi", "image": null, "db_id": "kopi", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h22", "kind": "hawker", "text": "teh tarik siew dai", "image": null, "db_id": "teh_tarik", "portion": "regular", "quantity": 1, "addons": ["less_sugar"]}
+{"id": "h23", "kind": "hawker", "text": "thunder tea rice", "image": null, "db_id": "thunder_tea_rice", "portion": "regular", "quantity": 1, "addons": []}
+{"id": "h24", "kind": "hawker", "text": "ban mian soup with an egg", "image": null, "db_id": "ban_mian", "portion": "regular", "quantity": 1, "addons": ["egg"]}
+{"id": "h25", "kind": "hawker", "text": "small bowl of lor mee", "image": null, "db_id": "lor_mee", "portion": "small", "quantity": 1, "addons": []}
+{"id": "h26", "kind": "hawker", "text": "bubble milk tea with pearls, less sugar", "image": null, "db_id": "bubble_tea", "portion": "regular", "quantity": 1, "addons": ["less_sugar"]}
+{"id": "h27", "kind": "hawker", "text": "four chwee kueh with chye poh", "image": null, "db_id": "chwee_kueh", "portion": "regular", "quantity": 4, "addons": []}
+{"id": "h28", "kind": "hawker", "text": "hainanese curry rice with pork chop, lots of curry", "image": null, "db_id": "hainanese_curry_rice", "portion": "regular", "quantity": 1, "addons": ["extra_gravy"]}
+{"id": "p01", "kind": "packaged", "text": "a 250ml packet of soy bean drink", "image": null, "label_image": null, "label_text": "Soy bean drink (packet) | per 100ml: energy 52 kcal, protein 2.6g, carbohydrate 6.8g, fat 1.6g | serving 250ml | pack 250ml", "amount": 250, "illustrative_label": true}
+{"id": "p02", "kind": "packaged", "text": "a 200ml packet of chocolate malt drink", "image": null, "label_image": null, "label_text": "Chocolate malt drink (packet) | per 100ml: energy 68 kcal, protein 2.4g, carbohydrate 11.2g, fat 1.5g | pack 200ml", "amount": 200, "illustrative_label": true}
+{"id": "p03", "kind": "packaged", "text": "a cup of instant noodles", "image": null, "label_image": null, "label_text": "Instant noodles cup | per serving: energy 290 kcal, protein 6g, carbohydrate 38g, fat 13g | serving 65g | pack 65g", "amount": 65, "illustrative_label": true}
+{"id": "p04", "kind": "packaged", "text": "two slices of supermarket wholemeal bread", "image": null, "label_image": null, "label_text": "Wholemeal bread | per 100g: energy 247 kcal, protein 12g, carbohydrate 41g, fat 3.4g | serving 35g | pack 600g", "amount": 70, "illustrative_label": true}
+{"id": "p05", "kind": "packaged", "text": "a 150g cup of plain greek yogurt", "image": null, "label_image": null, "label_text": "Greek yogurt cup | per 100g: energy 97 kcal, protein 9g, carbohydrate 3.6g, fat 5g | pack 150g", "amount": 150, "illustrative_label": true}
+{"id": "p06", "kind": "packaged", "text": "a small 30g packet of potato chips", "image": null, "label_image": null, "label_text": "Potato chips | per 100g: energy 536 kcal, protein 6.6g, carbohydrate 53g, fat 33g | pack 30g", "amount": 30, "illustrative_label": true}
+{"id": "p07", "kind": "packaged", "text": "a 500ml bottle of isotonic drink", "image": null, "label_image": null, "label_text": "Isotonic drink | per 100ml: energy 25 kcal, protein 0g, carbohydrate 6.2g, fat 0g | pack 500ml", "amount": 500, "illustrative_label": true}
+{"id": "p08", "kind": "packaged", "text": "one cereal bar", "image": null, "label_image": null, "label_text": "Cereal bar | per serving: energy 120 kcal, protein 2g, carbohydrate 20g, fat 3.5g | serving 25g | pack 25g", "amount": 25, "illustrative_label": true}
