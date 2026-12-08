@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import html
 from datetime import date, timedelta
+from urllib.parse import quote
+from pathlib import Path
 
 import altair as alt
 import pandas as pd
@@ -29,11 +31,63 @@ from agent.training.progression import (
     gap_factor, missed_sessions, next_session, recommend, reschedule_missed, sessions_for,
 )
 
-st.set_page_config(page_title="Eat & Lift lah - nutrition and training coach", page_icon="💪", layout="wide")
-st.sidebar.markdown("## 💪 Eat & Lift lah")
+LOGO = Path(__file__).parent / "assets" / "logo.png"
+st.set_page_config(page_title="EatLift - nutrition and training coach", page_icon=str(LOGO), layout="wide")
+st.sidebar.image(str(LOGO), width="stretch")
+st.sidebar.markdown("<div class='el-brand'>EatLift</div>", unsafe_allow_html=True)
+
+# --------------------------------------------------------------------------- calendar (always open)
+def _shift_month(k: int) -> None:
+    m = st.session_state.cal_month
+    y, mo = divmod(m.year * 12 + m.month - 1 + k, 12)
+    st.session_state.cal_month = date(y, mo + 1, 1)
+
+
+def _pick_day(key: str) -> None:
+    d = st.session_state.get(key)
+    if d:
+        st.session_state.today = d
+        st.session_state.cal_month = d.replace(day=1)
+
+
+def _back_to_today() -> None:
+    st.session_state.today = date.today()
+    st.session_state.cal_month = date.today().replace(day=1)
+
+
+st.session_state.setdefault("today", date.today())
+st.session_state.setdefault("cal_month", st.session_state.today.replace(day=1))
+today: date = st.session_state.today
+month = st.session_state.cal_month
+first = month - timedelta(days=(month.weekday() + 1) % 7)  # weeks start on Sunday
+grid = [first + timedelta(days=i) for i in range(42)]
+if grid[35].month != month.month:
+    grid = grid[:35]
+with st.sidebar.container(key="cal"):
+    c = st.columns([1, 5, 1], vertical_alignment="center", gap="small")
+    c[0].button("←", key="cal_prev", on_click=_shift_month, args=(-1,), help="Previous month")
+    c[1].markdown(f"<div class='el-cal-title'>{month:%B %Y}</div>", unsafe_allow_html=True)
+    c[2].button("→", key="cal_next", on_click=_shift_month, args=(1,), help="Next month")
+    st.markdown("<div class='el-cal-head'>" + "".join(f"<span>{d}</span>" for d in "SMTWTFS") + "</div>",
+                unsafe_allow_html=True)
+    pick_key = f"cal_{month:%Y%m}"
+    st.pills("Day", grid, key=pick_key, default=today if today in grid else None, label_visibility="collapsed", required=True,
+             format_func=lambda d: str(d.day), on_change=_pick_day, args=(pick_key,), width="stretch")
+    # fade the days of the previous / next month, mark the real today
+    css = [f".st-key-cal [data-testid='stButtonGroup'] button:nth-of-type({i + 1}){{opacity:.35}}"
+           for i, d in enumerate(grid) if d.month != month.month]
+    if date.today() in grid:
+        css.append(f".st-key-cal [data-testid='stButtonGroup'] button:nth-of-type({grid.index(date.today()) + 1}) p"
+                   "{text-decoration:underline;text-underline-offset:3px}")
+    st.markdown("<style>" + "".join(css) + "</style>", unsafe_allow_html=True)
+    if today != date.today():
+        st.button(f"Back to today ({date.today():%d %b})", key="cal_today", on_click=_back_to_today, type="tertiary")
 
 # --------------------------------------------------------------------------- state
-user_id = st.sidebar.text_input("User id", value="demo")
+profile_box = st.sidebar.expander("Profile", expanded=False)
+user_id = profile_box.text_input("User data", value="demo",
+                                 help="Each user has their own profile, food log, training plan and remembered "
+                                      "corrections, saved in data/users/<user>.json.")
 try:
     store = UserStore(user_id)
 except ValueError as e:
@@ -53,10 +107,9 @@ recogniser = OpenAIRecogniser(llm) if llm else OfflineRecogniser()
 hpb = HPBClient() if config.hpb_live() else None
 pipeline = MealPipeline(recogniser, memory=store.memory, allergies=store.profile.allergies, hpb=hpb)
 db = load_db()
-today = st.sidebar.date_input("Today", value=date.today())
 
 # --------------------------------------------------------------------------- profile
-with st.sidebar.expander("Profile", expanded=False):
+with profile_box:
     p = store.profile
     with st.form("profile"):
         c1, c2 = st.columns(2)
@@ -109,6 +162,45 @@ TRAIN_CSS = """<style>
 .el-card,.el-day{border:1px solid rgba(128,128,128,.35);border-radius:.6rem;padding:.65rem .8rem}
 .el-day{min-height:7.2rem}
 .el-rest{opacity:.6;border-style:dashed}
+.st-key-train_week,.st-key-train_week [data-testid="stButtonGroup"]{width:100% !important}
+.st-key-train_week [role=radiogroup]{flex-wrap:nowrap !important;width:100% !important;max-width:100% !important}
+.st-key-train_week [role=radiogroup]>button{flex:1 1 0 !important;min-width:0 !important;padding:.3rem .15rem !important}
+.st-key-train_week [role=radiogroup]>button p{white-space:nowrap;overflow:hidden;text-overflow:clip}
+.st-key-missed_box{background:rgba(255,227,18,.1);color:#926C05;border-radius:.5rem;padding:.75rem 1rem;margin:.2rem 0 .6rem}
+.st-key-missed_box p{color:#926C05;margin:0}
+.st-key-missed_box{flex-wrap:nowrap !important}
+.st-key-missed_box>[data-testid="stElementContainer"]:first-child{flex:1 1 auto !important;width:auto !important;min-width:0}
+.st-key-missed_box>[data-testid="stElementContainer"]:not(:first-child){flex:0 0 auto !important}
+.st-key-missed_box button{white-space:nowrap;background:#FFFDF5;border-color:rgba(146,108,5,.35)}
+.st-key-missed_box button p{color:#5C4503}
+.st-key-missed_box button:hover{border-color:#926C05}
+/* the two training expanders: a darker green panel */
+:is(.st-key-t_hist,.st-key-plan_settings) details{background:#D3EAD1;border-color:#A9C8A6 !important}
+:is(.st-key-t_hist,.st-key-plan_settings) summary:hover{background:#C6E1C4}
+.st-key-tweek{display:grid !important;align-items:stretch !important;grid-template-columns:repeat(7,minmax(0,1fr));gap:.4rem !important;margin:.2rem 0 1rem}
+@media (max-width:640px){.st-key-tweek{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}}
+/* seven narrow cards in one row: tighter text, "Details" gets its own strip at the bottom */
+.st-key-tweek .el-day{padding:.5rem .55rem 1.5rem}
+.st-key-tweek .el-date{font-size:.76rem;margin-bottom:.3rem}
+.st-key-tweek .el-name{font-size:.92rem;line-height:1.2;margin-bottom:.3rem}
+.st-key-tweek .el-badge{font-size:.64rem;padding:.02rem .35rem;margin:0 .15rem .15rem 0}
+.st-key-tweek .el-meta{font-size:.7rem;line-height:1.3}
+[class*="st-key-tday_"]{min-width:0;width:auto !important;position:relative;gap:0}
+[class*="st-key-tday_"] .el-day{height:auto !important;flex:1 1 auto;min-height:7rem;box-sizing:border-box}
+[class*="st-key-tday_"] [data-testid="stMarkdownContainer"]{margin-bottom:0 !important}
+[class*="st-key-topen_"]{position:absolute;inset:0;width:100% !important;z-index:3}
+[class*="st-key-topen_"] div,[class*="st-key-topen_"] [data-testid="stTooltipHoverTarget"],
+[class*="st-key-topen_"] .stTooltipIcon{width:100%;height:100%}
+/* every card fills its grid cell, so all seven are as tall as the tallest */
+[class*="st-key-tday_"] div:not(.el-day):not(.el-day *):not([class*="st-key-topen_"]):not([class*="st-key-topen_"] *){display:flex;flex-direction:column;flex:1 1 auto;height:auto}
+[class*="st-key-topen_"] button div{width:auto;height:auto}
+[class*="st-key-topen_"] button{width:100%;height:100%;min-height:100%;background:transparent;border:none;
+  box-shadow:none;border-radius:.6rem;display:flex;align-items:flex-end;justify-content:flex-end;
+  padding:.45rem .7rem;color:#4E634E}
+[class*="st-key-topen_"] button{position:relative}
+[class*="st-key-topen_"] button p{font-size:.7rem;font-weight:700;position:absolute;right:.55rem;bottom:.35rem;margin:0}
+[class*="st-key-topen_"] button:hover{background:rgba(78,99,78,.08);color:#1B261B}
+[class*="st-key-topen_"] button:focus:not(:focus-visible){background:transparent}
 .el-today{border-color:#4E634E;box-shadow:inset 0 0 0 1px #4E634E}
 .el-value{font-weight:600;font-size:1.05rem;margin:.15rem 0}
 .el-date{font-size:.85rem;margin-bottom:.4rem}
@@ -130,18 +222,64 @@ def esc(text) -> str:
 
 # --------------------------------------------------------------------------- "+": log a meal or a training
 PLUS_CSS = """<style>
+/* side panel calendar: 7 equal day buttons per row */
+.st-key-cal{gap:.35rem}
+.el-cal-title{text-align:center;font-weight:700;font-size:1.05rem}
+.st-key-cal .stButton button{border:none;background:transparent;min-height:2rem;padding:0 .4rem}
+.el-cal-head{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:.8rem;font-weight:600;opacity:.7}
+.st-key-cal [data-testid="stButtonGroup"]>div{display:grid !important;grid-template-columns:repeat(7,1fr);gap:.25rem}
+.st-key-cal [data-testid="stButtonGroup"] button{width:100%;min-width:0;min-height:2.1rem;padding:0;border-radius:.5rem;
+  border:none;background:transparent;color:#C8F0C2;font-weight:500;justify-content:center}
+.st-key-cal [data-testid="stButtonGroup"] button:hover{background:#1E1E1E}
+.st-key-cal [data-testid="stButtonGroup"] button[aria-checked="true"],
+.st-key-cal [data-testid="stButtonGroup"] button[kind*="Active"]{background:#4E634E !important;color:#F2FFF2 !important;font-weight:700}
+/* date picker: one dark look everywhere (Streamlit mixes the panel's background with the page's text colour) */
+[data-testid="stDateInputCalendar"]{background:#1E1E1E !important;color:#F2FFF2}
+[data-testid="stDateInputCalendar"] button,[data-testid="stDateInputCalendar"] th,
+[data-testid="stDateInputCalendar"] svg{color:#F2FFF2 !important;fill:currentColor}
+[data-testid="stDateInputCalendar"] [role="gridcell"]>div{color:#C8F0C2 !important;font-weight:500}
+[data-testid="stDateInputCalendar"] [role="gridcell"]>div[data-hovered="true"]{background:#2E3A2E !important}
+[data-testid="stDateInputCalendar"] [role="gridcell"]>div[data-selected="true"]{background:#4E634E !important;
+  color:#F2FFF2 !important;font-weight:700}
+[data-testid="stDateInputCalendar"] [role="gridcell"]>div[data-outside-month="true"]{opacity:.35}
+[data-testid="stSidebar"] [data-testid="stImage"] img{width:78% !important;margin:0 auto;display:block}  /* logo */
+.st-key-day_box,[class*="st-key-wk_"]{border-radius:1rem !important;padding:1.1rem 1.4rem}
+.el-brand{font-size:2.6rem;font-weight:800;letter-spacing:-.02em;line-height:1;text-align:center;margin:-.4rem 0 1.8rem}
 [data-testid="stMetricValue"]{font-weight:600}
 button[data-baseweb="tab"] p{font-weight:600}
 .el-card b,.el-day b{font-weight:700}
 [data-testid="stSidebar"] [data-testid="stMultiSelectTagsContainer"] span{color:#1B261B}  /* chips are light green there */
-.st-key-plus button{width:3.4rem;height:3.4rem;min-height:3.4rem;border-radius:50%;padding:0;font-size:2rem;
+:is(.st-key-plus_btn,.st-key-plus_x) button{width:3.4rem;height:3.4rem;min-height:3.4rem;border-radius:50%;padding:0;font-size:2rem;
   line-height:1;background:#4E634E;color:#fff;border:none;box-shadow:0 2px 8px rgba(0,0,0,.25)}
-.st-key-plus button:hover,.st-key-plus button:focus{background:#3d4f3d;color:#fff}
-.st-key-plus button div[aria-hidden="true"],.st-key-plus button svg{display:none}  /* popover arrow + its slot */
-.st-key-plus button{position:relative}
-.st-key-plus button>div{position:absolute;inset:0;margin:0;padding:0;display:flex;align-items:center;justify-content:center}
-.st-key-plus button>div *{margin:0;padding:0}
-.st-key-plus button p{font-size:2.2rem;font-weight:300;line-height:1;margin:0}
+:is(.st-key-plus_btn,.st-key-plus_x) button:hover,:is(.st-key-plus_btn,.st-key-plus_x) button:focus{background:#3d4f3d;color:#fff}
+:is(.st-key-plus_btn,.st-key-plus_x) button{position:relative}
+:is(.st-key-plus_btn,.st-key-plus_x) button>div{position:absolute;inset:0;margin:0;padding:0;display:flex;align-items:center;justify-content:center}
+:is(.st-key-plus_btn,.st-key-plus_x) button>div *{margin:0;padding:0}
+:is(.st-key-plus_btn,.st-key-plus_x) button p{font-size:2.2rem;font-weight:300;line-height:1;margin:0;transition:transform .2s}
+.st-key-plus_x button p{transform:rotate(45deg)}  /* + turns into x */
+.st-key-plus{flex-wrap:nowrap !important;column-gap:.6rem !important}
+.st-key-plus>[data-testid="stElementContainer"]:first-child{flex:0 1 auto !important;width:auto !important;min-width:0}  /* day title, then + */
+.st-key-plus>[data-testid="stElementContainer"]:not(:first-child){flex-shrink:0 !important}
+.st-key-plus .el-daytitle{display:flex;align-items:baseline;gap:.7rem;white-space:nowrap;min-width:0}
+.el-bigdate{font-size:2.4rem;font-weight:800;letter-spacing:-.02em;line-height:1.1;color:#1B261B}
+.el-daysub{font-size:1.05rem;font-weight:600;color:#4E634E;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.st-key-plus>[data-testid="stElementContainer"]:first-child [data-testid="stMarkdownContainer"]{margin-bottom:0 !important}
+/* the two options next to the +: light green pills with a dark icon circle, sliding in */
+.st-key-plus :is(.st-key-open_meal,.st-key-open_train){animation:el-pop .22s ease-out both}
+.st-key-plus .st-key-open_train{animation-delay:.06s}
+@keyframes el-pop{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+.st-key-plus :is(.st-key-open_meal,.st-key-open_train) button{height:3.4rem;min-height:3.4rem;border-radius:999px;
+  padding:0 1rem 0 .45rem;background:#DCEFDB;border:none;box-shadow:0 1px 3px rgba(0,0,0,.14);color:#1B261B;
+  gap:0;transition:background .15s,box-shadow .15s}
+.st-key-plus :is(.st-key-open_meal,.st-key-open_train) button:hover{background:#C8E3C6;box-shadow:0 2px 6px rgba(0,0,0,.16);color:#1B261B}
+.st-key-plus :is(.st-key-open_meal,.st-key-open_train) button:focus:not(:focus-visible){background:#DCEFDB;color:#1B261B}
+.st-key-plus :is(.st-key-open_meal,.st-key-open_train) [data-testid="stIconMaterial"]{width:2.4rem !important;
+  height:2.4rem !important;min-width:2.4rem;flex-shrink:0;border-radius:50%;background:#4E634E;color:#F2FFF2 !important;
+  display:inline-flex !important;align-items:center;justify-content:center;font-size:1.3rem !important;margin:0 !important;
+  line-height:1}
+.st-key-plus :is(.st-key-open_meal,.st-key-open_train) button p{font-size:1rem;font-weight:600;margin:0}
+.st-key-plus :is(.st-key-open_meal,.st-key-open_train) :has(>[data-testid="stIconMaterial"]){width:auto !important;
+  height:auto !important;display:inline-flex;margin:0 .5rem 0 0 !important}
 </style>"""
 
 
@@ -307,6 +445,16 @@ MEAL_CSS = """<style>
 .el-meal{text-align:center;font-weight:700;margin-bottom:.35rem}
 .el-meal small{font-weight:400;opacity:.75}
 .el-macros{text-align:center;font-size:.9rem;margin-top:-.5rem;line-height:1.5}
+.el-macros span{white-space:nowrap}
+[class*="st-key-ring_"]{position:relative}
+[class*="st-key-more_"]{position:absolute;inset:0;width:100% !important;display:flex;align-items:center;justify-content:center;z-index:3;
+  pointer-events:none}
+[class*="st-key-more_"]>div{width:100%;display:flex;justify-content:center}
+[class*="st-key-more_"] button{transform:translateY(-10px);pointer-events:auto;width:162px;height:162px;min-height:162px;border-radius:50%;
+  background:transparent;border:none;box-shadow:none;padding:60px 0 0;color:#4E634E}
+[class*="st-key-more_"] button p{font-size:.85rem;font-weight:700}
+[class*="st-key-more_"] button:hover{background:rgba(78,99,78,.07);color:#1B261B}
+[class*="st-key-more_"] button:focus:not(:focus-visible){background:transparent}
 .el-macros i{width:.55rem;height:.55rem;border-radius:2px;display:inline-block;margin-right:.25rem}
 </style>"""
 
@@ -334,10 +482,89 @@ def meal_donut(entries) -> alt.Chart:
                  alt.Tooltip("kcal:Q", title="kcal", format=".0f"), alt.Tooltip("share:Q", title="Of this meal", format=".0%")]
         if kcal > 0 else alt.value(None))
     big = alt.Chart(pd.DataFrame({"t": [f"{kcal:,.0f}" if kcal > 0 else "–"]})).mark_text(
-        fontSize=24, fontWeight=700, dy=-7, color=ink).encode(text="t:N")
+        fontSize=24, fontWeight=700, dy=-16, color=ink).encode(text="t:N")
     small = alt.Chart(pd.DataFrame({"t": ["kcal" if kcal > 0 else "nothing yet"]})).mark_text(
-        fontSize=12, dy=16, color=muted).encode(text="t:N")
+        fontSize=12, dy=7, color=muted).encode(text="t:N")
     return (ring + big + small).properties(height=190)
+
+
+MEALS = ["breakfast", "lunch", "dinner", "snack"]
+
+
+def meal_entries(entries, meal: str) -> list:
+    return [e for e in entries if e.meal == meal or (meal == "snack" and e.meal not in MEALS)]
+
+
+def entries_table(entries, with_meal: bool = True) -> pd.DataFrame:
+    return pd.DataFrame([{**({"meal": e.meal} if with_meal else {}), "food": e.description, "kcal": e.macros.kcal,
+                          "range": f"{e.kcal_low:.0f}-{e.kcal_high:.0f}", "protein": e.macros.protein_g,
+                          "carbs": e.macros.carbs_g, "fat": e.macros.fat_g, "source": e.source} for e in entries])
+
+
+def meal_info_dialog(meal: str) -> None:
+    es = meal_entries(day_summary(store.state.food_log, store.profile, today, store.state.plan).entries, meal)
+
+    @st.dialog(f"{meal.capitalize()} · {today:%a %d %b}", width="large")
+    def show() -> None:
+        c = st.columns(4)
+        c[0].metric("**Calories**", f"{sum(e.macros.kcal for e in es):.0f}")
+        c[1].metric("**Protein** g", f"{sum(e.macros.protein_g for e in es):.0f}")
+        c[2].metric("**Carbs** g", f"{sum(e.macros.carbs_g for e in es):.0f}")
+        c[3].metric("**Fat** g", f"{sum(e.macros.fat_g for e in es):.0f}")
+        st.dataframe(entries_table(es, with_meal=False), hide_index=True)
+        st.caption(f"Range: the true calories are probably between {sum(e.kcal_low for e in es):.0f} and "
+                   f"{sum(e.kcal_high for e in es):.0f} kcal. To fix an entry, use *Correct or delete a meal* "
+                   "in My journal.")
+    show()
+
+
+def session_rows(sess, deload: bool, log, gap: float) -> pd.DataFrame:
+    rows = []
+    for p in sess.exercises:
+        r = recommend(p, log, gap)
+        if p.increment_kg <= 0 or not r.next_weight_kg:
+            weight = "Bodyweight" if p.increment_kg <= 0 else "Pick one at RPE ~7"
+        else:
+            weight = f"{r.next_weight_kg * (0.9 if deload else 1):g} kg"
+        hist = sessions_for(p.exercise, log)
+        last = ""
+        if hist:
+            day_, sets_ = hist[-1]
+            w = max(x.weight_kg for x in sets_)
+            unit = " s" if p.unit == "s" else ""
+            last = (f"{w:g} kg × " if w else "") + ", ".join(f"{x.reps}{unit}" for x in sets_) + f" ({day_:%d %b})"
+        rows.append({"Exercise": p.exercise, "Sets × reps": p.target.replace(" x ", " × "),
+                     "Effort": f"RPE {p.rpe:g}", "Weight": weight, "Last time": last or "-",
+                     "Equipment": ", ".join(e for e in p.equipment) or "bodyweight"})
+    return pd.DataFrame(rows)
+
+
+def session_dialog(week_index: int, day: str) -> None:
+    plan_, log_ = store.state.plan, store.state.training_log
+    wk_ = plan_.weeks[week_index - 1]
+    sess = wk_.session_on(day)
+    if sess is None:
+        return
+    when = (plan_.start + timedelta(days=7 * (week_index - 1))
+            + timedelta(days=(WEEKDAYS.index(day) - plan_.start.weekday()) % 7))
+    gap_, _ = gap_factor(log_, today)
+
+    @st.dialog(f"{sess.name.replace(' (legs)', '')} · {when:%a %d %b}", width="large")
+    def show() -> None:
+        done = when in {x.day for x in log_}
+        status = ":green-badge[Done]" if done else ":red-badge[Missed]" if when < today else (
+            ":gray-badge[Today]" if when == today else ":gray-badge[Planned]")
+        st.markdown(f"{status} &nbsp; Week {week_index}" + (" · :orange-badge[deload]" if wk_.deload else "")
+                    + f" · {len(sess.exercises)} exercises · {sess.total_sets} sets · about "
+                    f"{store.profile.session_minutes} min")
+        st.dataframe(session_rows(sess, wk_.deload, log_, gap_), hide_index=True, width="stretch")
+        st.caption("RPE 7 = you could do about 3 more reps; RPE 8 = about 2 more. Weights come from your log "
+                   "(progressive overload), not from the AI.")
+        if not done and when <= today:
+            if st.button("🏋️  Log this session", type="primary", key="sess_log"):
+                st.session_state.dialog = "train"
+                st.rerun()
+    show()
 
 
 @st.dialog("Log a training", width="large")
@@ -384,13 +611,25 @@ def training_dialog() -> None:
 
 
 st.markdown(PLUS_CSS, unsafe_allow_html=True)
-with st.container(key="plus"):
-    with st.popover("+", help="Log a meal or a training", key="plus_menu", on_change="rerun"):
-        # picking one closes the menu and opens that dialog
-        st.button("🍜  Log a meal", key="open_meal", width="stretch",
-                  on_click=lambda: st.session_state.update(dialog="meal", plus_menu=False))
-        st.button("🏋️  Log a training", key="open_train", width="stretch",
-                  on_click=lambda: st.session_state.update(dialog="train", plus_menu=False))
+def _open(dialog: str | None) -> None:
+    st.session_state.plus_open = False
+    if dialog:
+        st.session_state.dialog = dialog
+
+
+with st.container(key="plus", horizontal=True, vertical_alignment="center", gap="small"):
+    is_open = st.session_state.get("plus_open", False)
+    # the selected day first, then the + and its options on the same row
+    _t = day_summary(store.state.food_log, store.profile, today, store.state.plan).targets
+    _sub = _t.day_type.replace("_", " ").capitalize() + (f" · {_t.session.replace(' (legs)', '')}" if _t.session else "")
+    st.markdown(f"<div class='el-daytitle'><span class='el-bigdate'>{today:%a %d %b}</span>"
+                f"<span class='el-daysub'>{esc(_sub)}</span></div>", unsafe_allow_html=True)
+    # the options slide out next to the button, on the same row
+    st.button("+", key="plus_x" if is_open else "plus_btn", help="Close" if is_open else "Log a meal or a training",
+              on_click=lambda: st.session_state.update(plus_open=not st.session_state.get("plus_open", False)))
+    if is_open:
+        st.button("Log a meal", key="open_meal", icon=":material/restaurant:", on_click=_open, args=("meal",))
+        st.button("Log a training", key="open_train", icon=":material/fitness_center:", on_click=_open, args=("train",))
 for kind, text in st.session_state.pop("flash", []):
     getattr(st, kind)(text)
 _dialog = st.session_state.pop("dialog", None)
@@ -398,46 +637,74 @@ if _dialog == "meal":
     meal_dialog()
 elif _dialog == "train":
     training_dialog()
+elif isinstance(_dialog, str) and _dialog.startswith("meal:"):
+    meal_info_dialog(_dialog[5:])
+elif isinstance(_dialog, tuple) and _dialog[0] == "session":
+    session_dialog(*_dialog[1:])
 
-tab_day, tab_train, tab_plan, tab_chat = st.tabs(["My journal", "Training", "Meal plan", "Coach chat"])
+# main tabs: one full-width rounded bar, active tab as a dark green pill, sparkle icon on the coach tab
+SPARKLE = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><defs><linearGradient id='g' "
+           "gradientUnits='userSpaceOnUse' x1='2' y1='2' x2='22' y2='22'><stop offset='0' stop-color='#22D3EE'/>"
+           "<stop offset='.55' stop-color='#6F7CF6'/><stop offset='1' stop-color='#C13CF2'/></linearGradient></defs>"
+           "<g fill='url(#g)' stroke='url(#g)' stroke-width='1.2' stroke-linejoin='round'>"
+           "<path d='M9 6Q10.5 13 17.5 14.5Q10.5 16 9 23Q7.5 16 .5 14.5Q7.5 13 9 6Z'/>"
+           "<path d='M18.5 1.2Q19.4 5.1 23.3 6Q19.4 6.9 18.5 10.8Q17.6 6.9 13.7 6Q17.6 5.1 18.5 1.2Z'/></g></svg>")
+st.markdown(f"""<style>
+.st-key-main_tabs [role=tablist]{{display:flex;width:100%;gap:.3rem;background:#DCEFDB;border-radius:999px;
+  padding:.3rem;box-sizing:border-box;border:none}}
+.st-key-main_tabs [role=tablist]>[role=tab]{{flex:1 1 0;display:flex;justify-content:center;align-items:center;
+  border-radius:999px;padding:.55rem .6rem;margin:0;transition:background .15s}}
+.st-key-main_tabs [role=tab] p{{font-size:1rem;font-weight:600;color:#1B261B;white-space:nowrap}}
+.st-key-main_tabs [role=tab]:hover{{background:rgba(78,99,78,.12)}}
+.st-key-main_tabs [role=tab][aria-selected=true]{{background:#4E634E;box-shadow:0 1px 3px rgba(0,0,0,.18)}}
+.st-key-main_tabs [role=tab][aria-selected=true] p{{color:#F2FFF2}}
+.st-key-main_tabs [role=tablist] .react-aria-SelectionIndicator{{display:none}}
+.st-key-main_tabs [role=tab]:nth-child(4) p::before{{content:"";display:inline-block;width:1.2em;height:1.2em;
+  margin-right:.45em;vertical-align:-.22em;background:url("data:image/svg+xml,{quote(SPARKLE)}") no-repeat center/contain}}
+</style>""", unsafe_allow_html=True)
+tab_day, tab_train, tab_plan, tab_chat = st.tabs(["My journal", "Training", "Meal plan", "Ask Coach Chat"], key="main_tabs")
 
 # --------------------------------------------------------------------------- log a meal
 # --------------------------------------------------------------------------- today & week
 with tab_day:
     plan = store.state.plan
     s = day_summary(store.state.food_log, store.profile, today, plan)
-    st.subheader(f"{today:%a %d %b} - {s.targets.day_type.replace('_', ' ')}"
-                 + (f" ({s.targets.session})" if s.targets.session else ""))
-    c = st.columns(4)
-    c[0].metric(f"Calories (target {s.targets.kcal})", f"{s.eaten.kcal:.0f}", f"{s.kcal_left:.0f} left", delta_color="off")
-    c[1].metric(f"Protein g (target {s.targets.protein_g})", f"{s.eaten.protein_g:.0f}",
-                f"{s.protein_left:.0f} left", delta_color="off")
-    c[2].metric(f"Carbs g (target {s.targets.carbs_g})", f"{s.eaten.carbs_g:.0f}")
-    c[3].metric(f"Fat g (target {s.targets.fat_g})", f"{s.eaten.fat_g:.0f}")
-    st.markdown(MEAL_CSS + "<div class='el-legend'>" + "".join(
-        f"<span><i style='background:{c}'></i>{k}</span>" for k, c in MACRO_COLORS.items()
-        if k != "Not broken down" or any(e.macros.protein_g + e.macros.carbs_g + e.macros.fat_g == 0 for e in s.entries))
-        + "<span style='opacity:.75'>Ring = where each meal's calories come from</span></div>", unsafe_allow_html=True)
-    for col, meal_name in zip(st.columns(4), ["breakfast", "lunch", "dinner", "snack"]):
-        es = [e for e in s.entries if e.meal == meal_name or (meal_name == "snack" and e.meal not in
-                                                              ("breakfast", "lunch", "dinner", "snack"))]
-        with col:
-            n = len(es)
-            st.markdown(f"<div class='el-meal'>{meal_name.capitalize()} <small>· {n} item{'s' if n != 1 else ''}</small>"
-                        "</div>", unsafe_allow_html=True)
-            st.altair_chart(meal_donut(es), width="stretch")
-            if es:
-                m = {k: sum(getattr(e.macros, f) for e in es) for k, f in
-                     (("Protein", "protein_g"), ("Carbs", "carbs_g"), ("Fat", "fat_g"))}
-                st.markdown("<div class='el-macros'>" + " &nbsp; ".join(
-                    f"<span><i style='background:{MACRO_COLORS[k]}'></i>{k[0]} <b>{v:.0f} g</b></span>" for k, v in m.items())
-                    + "</div>", unsafe_allow_html=True)
-    if s.entries:
-        st.caption(f"Uncertainty: the true intake is probably between {s.kcal_low:.0f} and {s.kcal_high:.0f} kcal.")
-        st.dataframe(pd.DataFrame([{"meal": e.meal, "food": e.description, "kcal": e.macros.kcal,
-                                    "range": f"{e.kcal_low:.0f}-{e.kcal_high:.0f}", "protein": e.macros.protein_g,
-                                    "carbs": e.macros.carbs_g, "fat": e.macros.fat_g, "source": e.source}
-                                   for e in s.entries]), hide_index=True)
+    with st.container(border=True, key="day_box"):  # totals + meal rings in one rounded box
+        c = st.columns(4)
+        c[0].metric(f"**Calories** /{s.targets.kcal}", f"{s.eaten.kcal:.0f}",
+                    f"{s.kcal_left:.0f} kcal left" if s.kcal_left >= 0 else f"{-s.kcal_left:.0f} kcal surplus",
+                    delta_color="off", delta_arrow="off")
+        c[1].metric(f"**Protein** g /{s.targets.protein_g}", f"{s.eaten.protein_g:.0f}",
+                    f"{s.protein_left:.0f} g left" if s.protein_left >= 0 else f"{-s.protein_left:.0f} g above target",
+                    delta_color="off", delta_arrow="off")
+        c[2].metric(f"**Carbs** g /{s.targets.carbs_g}", f"{s.eaten.carbs_g:.0f}")
+        c[3].metric(f"**Fat** g /{s.targets.fat_g}", f"{s.eaten.fat_g:.0f}")
+        st.markdown(MEAL_CSS + "<div class='el-legend'>" + "".join(
+            f"<span><i style='background:{c}'></i>{k}</span>" for k, c in MACRO_COLORS.items()
+            if k != "Not broken down" or any(e.macros.protein_g + e.macros.carbs_g + e.macros.fat_g == 0 for e in s.entries))
+            + "<span style='opacity:.75'>Ring = where each meal's calories come from</span></div>", unsafe_allow_html=True)
+        for col, meal_name in zip(st.columns(4), ["breakfast", "lunch", "dinner", "snack"]):
+            es = meal_entries(s.entries, meal_name)
+            with col:
+                n = len(es)
+                st.markdown(f"<div class='el-meal'>{meal_name.capitalize()} <small>· {n} item{'s' if n != 1 else ''}</small>"
+                            "</div>", unsafe_allow_html=True)
+                with st.container(key=f"ring_{meal_name}"):
+                    st.altair_chart(meal_donut(es), width="stretch")
+                    if es:  # the whole circle is the button
+                        st.button("More ›", key=f"more_{meal_name}", help=f"Show what you had for {meal_name}",
+                                  on_click=lambda m=meal_name: st.session_state.update(dialog=f"meal:{m}"))
+                    else:
+                        st.button("+ Log", key=f"more_{meal_name}", help=f"Log your {meal_name}",
+                                  on_click=lambda m=meal_name: st.session_state.update(dialog="meal", m_meal=m))
+                if es:
+                    m = {k: sum(getattr(e.macros, f) for e in es) for k, f in
+                         (("Protein", "protein_g"), ("Carbs", "carbs_g"), ("Fat", "fat_g"))}
+                    st.markdown("<div class='el-macros'>" + " &nbsp; ".join(
+                        f"<span><i style='background:{MACRO_COLORS[k]}'></i>{k[0]} <b>{v:.0f} g</b></span>" for k, v in m.items())
+                        + "</div>", unsafe_allow_html=True)
+        if s.entries:
+            st.caption(f"Uncertainty: the true intake is probably between {s.kcal_low:.0f} and {s.kcal_high:.0f} kcal.")
     for n in s.targets.notes:
         st.warning(n)
     todays_sets = [x for x in store.state.training_log if x.day == today]
@@ -445,10 +712,20 @@ with tab_day:
         by_ex: dict = {}
         for x in todays_sets:
             by_ex.setdefault(x.exercise, []).append(x)
-        st.markdown("**Training today:** " + "; ".join(
-            f"{name} {len(v)} × " + "/".join(str(x.reps) for x in v) + (" s" if name in TIMED else "") + (f" at {max(x.weight_kg for x in v):g} kg"
-                                                                         if max(x.weight_kg for x in v) else "")
-            for name, v in by_ex.items()))
+
+        def sets_text(name: str, v: list) -> str:
+            # identical sets in a row become one group: 6 x 8, or 2 x 8 @ 40 kg, 1 x 6 @ 45 kg
+            groups: list[list] = []
+            for x in v:
+                if groups and groups[-1][1:] == [x.reps, x.weight_kg]:
+                    groups[-1][0] += 1
+                else:
+                    groups.append([1, x.reps, x.weight_kg])
+            unit = " s" if name in TIMED else ""
+            return ", ".join(f"{n} × {r}{unit}" + (f" @ {w:g} kg" if w else "") for n, r, w in groups)
+
+        st.markdown("**Training today:** " + " &nbsp;·&nbsp; ".join(
+            f"{name} {sets_text(name, v)}" for name, v in by_ex.items()))
     if s.entries:
         with st.expander("Correct or delete a meal (the agent remembers corrections)"):
             entry = st.selectbox("Entry", s.entries, key="j_entry",
@@ -511,10 +788,10 @@ with tab_day:
         return (bars + ticks).properties(height=260)
 
     c1, c2 = st.columns(2)
-    with c1:
+    with c1.container(border=True, key="wk_kcal"):  # each chart in its own rounded box
         st.markdown("**Calories (kcal)**")
         st.altair_chart(day_chart("kcal", "kcal_target", "kcal"), width="stretch")
-    with c2:
+    with c2.container(border=True, key="wk_protein"):
         st.markdown("**Protein (g)**")
         st.altair_chart(day_chart("protein", "protein_target", "g"), width="stretch")
     st.caption("Bars show what you ate; the line is that day's target (training days get more calories, "
@@ -529,7 +806,7 @@ with tab_train:
     logged_days = {s.day for s in log}
 
     def plan_settings(expanded: bool) -> None:
-        with st.expander("Plan settings: create or regenerate", expanded=expanded):
+        with st.expander("Plan settings: create or regenerate", expanded=expanded, key="plan_settings"):
             st.caption("Built from your profile (sidebar): goal, level, equipment, available days and session length. "
                        "Regenerating replaces the current plan; your logged sets are kept.")
             c1, c2 = st.columns([1, 2])
@@ -538,6 +815,26 @@ with tab_train:
                 store.state.plan = generate_plan(store.profile, today, n_weeks=int(n_weeks))
                 store.save()
                 st.rerun()
+
+    def training_history() -> None:
+        with st.expander("Training history", key="t_hist"):
+            if not log:
+                st.caption("No sets logged yet.")
+                return
+            hist_rows = {}
+            for s_ in log:
+                k = (s_.day, s_.exercise)
+                h = hist_rows.setdefault(k, {"Date": s_.day, "Exercise": s_.exercise, "Sets": 0, "Best set": "",
+                                             "_best": -1.0, "Volume (kg)": 0.0, "Notes": ""})
+                h["Sets"] += 1
+                h["Volume (kg)"] += s_.weight_kg * s_.reps
+                if s_.weight_kg * 100 + s_.reps > h["_best"]:
+                    h["_best"] = s_.weight_kg * 100 + s_.reps
+                    h["Best set"] = (f"{s_.weight_kg:g} kg × " if s_.weight_kg else "") + str(s_.reps)
+                if s_.note:
+                    h["Notes"] = s_.note
+            df = pd.DataFrame(sorted(hist_rows.values(), key=lambda h: (h["Date"], h["Exercise"]), reverse=True))
+            st.dataframe(df.drop(columns="_best"), hide_index=True, width="stretch")
 
     if plan is None:
         st.info("No training plan yet. Check your goal, level, equipment and available days under **Profile** in the "
@@ -571,9 +868,15 @@ with tab_train:
             st.warning(f"{v['type']} (week {v['week']}): {v['detail']}")
 
         # ---- week picker + calendar
+        # one row: short labels; deload weeks get a bar under them, this week is bold
+        marks = "".join(f".st-key-train_week [role=radiogroup]>button:nth-child({w.index}){{box-shadow:inset 0 -3px 0 #8FB08C}}"
+                        for w in plan.weeks if w.deload)
+        st.markdown(f"<style>{marks}.st-key-train_week [role=radiogroup]>button:nth-child({cur_idx}) p"
+                    "{font-weight:800}</style>", unsafe_allow_html=True)
         sel = st.segmented_control(
             "Week", [w.index for w in plan.weeks], default=cur_idx, key="train_week",
-            format_func=lambda i: f"W{i}" + (" (deload)" if plan.weeks[i - 1].deload else "") + (" (now)" if i == cur_idx else ""))
+            format_func=lambda i: f"W{i}",
+            help="Bold = this week. Bar underneath = deload week (lighter, to recover).")
         wk = plan.weeks[(sel or cur_idx) - 1]
         top = max((p.load_pct for s in wk.sessions for p in s.exercises), default=100)
         rpe = max((p.rpe for s in wk.sessions for p in s.exercises), default=7)
@@ -582,50 +885,28 @@ with tab_train:
             st.info("Deload week: about 60 % of the usual sets at 90 % load, so your body can recover before the next block.")
 
         week_start = plan.start + timedelta(days=7 * (wk.index - 1))
-        cells = []
-        for i in range(7):
-            d = week_start + timedelta(days=i)
-            s = wk.session_on(WEEKDAYS[d.weekday()])
-            head = f"<div class='el-date'><b>{d:%a}</b> {d:%d %b}{' <span class=\"el-badge el-now\">today</span>' if d == today else ''}</div>"
-            if s is None:
-                cells.append(f"<div class='el-day el-rest{' el-today' if d == today else ''}'>{head}"
-                             "<div class='el-meta'>Rest day</div></div>")
-                continue
-            kind = "Legs" if "legs" in s.focus else "Full body" if "full_body" in s.focus else "Upper"
-            status = ("<span class='el-badge el-done'>Done</span>" if d in logged_days else
-                      "<span class='el-badge el-missed'>Missed</span>" if d < today else "")
-            cells.append(
-                f"<div class='el-day{' el-today' if d == today else ''}'>{head}"
-                f"<div class='el-name'>{esc(s.name.replace(' (legs)', ''))}</div>"
-                f"<span class='el-badge el-{kind.split()[0].lower()}'>{kind}</span> {status}"
-                f"<div class='el-meta'>{len(s.exercises)} exercises · {s.total_sets} sets</div></div>")
-        st.markdown("<div class='el-grid el-week'>" + "".join(cells) + "</div>", unsafe_allow_html=True)
-
-        # ---- session details
-        gap, gap_note = gap_factor(log, today)
-        tabs = st.tabs([f"{s.day} · {s.name}" for s in wk.sessions])
-        for t, s in zip(tabs, wk.sessions):
-            with t:
-                rows = []
-                for p in s.exercises:
-                    r = recommend(p, log, gap)
-                    if p.increment_kg <= 0 or not r.next_weight_kg:
-                        weight = "Bodyweight" if p.increment_kg <= 0 else "Pick one at RPE ~7"
-                    else:
-                        weight = f"{r.next_weight_kg * (0.9 if wk.deload else 1):g} kg"
-                    hist = sessions_for(p.exercise, log)
-                    last = ""
-                    if hist:
-                        day_, sets_ = hist[-1]
-                        w = max(x.weight_kg for x in sets_)
-                        unit = " s" if p.unit == "s" else ""
-                        last = (f"{w:g} kg × " if w else "") + ", ".join(f"{x.reps}{unit}" for x in sets_) + f" ({day_:%d %b})"
-                    rows.append({"Exercise": p.exercise, "Sets × reps": p.target.replace(" x ", " × "),
-                                 "Effort": f"RPE {p.rpe:g}", "Weight": weight, "Last time": last or "-",
-                                 "Equipment": ", ".join(e for e in p.equipment) or "bodyweight"})
-                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-                st.caption(f"{session_date(wk.index, s.day):%A %d %b} · about {store.profile.session_minutes} min. "
-                           "RPE 7 = you could do about 3 more reps; RPE 8 = about 2 more.")
+        with st.container(key="tweek", horizontal=True, gap="small"):
+            for i in range(7):
+                d = week_start + timedelta(days=i)
+                s = wk.session_on(WEEKDAYS[d.weekday()])
+                head = f"<div class='el-date'><b>{d:%a}</b> {d:%d %b}{' <span class=\"el-badge el-now\">today</span>' if d == today else ''}</div>"
+                with st.container(key=f"tday_{i}"):
+                    if s is None:
+                        st.markdown(f"<div class='el-day el-rest{' el-today' if d == today else ''}'>{head}"
+                                    "<div class='el-meta'>Rest day</div></div>", unsafe_allow_html=True)
+                        continue
+                    kind = "Legs" if "legs" in s.focus else "Full body" if "full_body" in s.focus else "Upper"
+                    status = ("<span class='el-badge el-done'>Done</span>" if d in logged_days else
+                              "<span class='el-badge el-missed'>Missed</span>" if d < today else "")
+                    st.markdown(
+                        f"<div class='el-day{' el-today' if d == today else ''}'>{head}"
+                        f"<div class='el-name'>{esc(s.name.replace(' (legs)', ''))}</div>"
+                        f"<span class='el-badge el-{kind.split()[0].lower()}'>{kind}</span> {status}"
+                        f"<div class='el-meta'>{len(s.exercises)} exercises · {s.total_sets} sets</div></div>",
+                        unsafe_allow_html=True)
+                    # the whole box is the button
+                    st.button("Details ›", key=f"topen_{i}", help=f"Show the exercises for {s.name}",
+                              on_click=lambda a=("session", wk.index, s.day): st.session_state.update(dialog=a))
 
         # ---- next session
         n = next_session(plan, log, today)
@@ -654,47 +935,50 @@ with tab_train:
 
         missed = [m for m in missed_sessions(plan, log, today) if m >= today - timedelta(days=6)]
         if missed:
-            st.warning("Missed this week: " + ", ".join(f"{m:%a %d %b}" for m in missed)
-                       + ". Trained but didn't log it? Log the sets below with that date.")
-            c1, c2 = st.columns([2, 1])
-            m = c1.selectbox("Reschedule which?", missed, format_func=lambda d: f"{d:%a %d %b}")
-            if c2.button("Move it to a free day"):
-                st.info(reschedule_missed(plan, m, today))
-                store.save()
-
-        st.button("➕  Log sets", type="primary", key="train_log_btn",
-                  on_click=lambda: st.session_state.update(dialog="train"))
-
-        if log:
-            with st.expander("Training history"):
-                hist_rows = {}
-                for s_ in log:
-                    k = (s_.day, s_.exercise)
-                    h = hist_rows.setdefault(k, {"Date": s_.day, "Exercise": s_.exercise, "Sets": 0, "Best set": "",
-                                                 "_best": -1.0, "Volume (kg)": 0.0, "Notes": ""})
-                    h["Sets"] += 1
-                    h["Volume (kg)"] += s_.weight_kg * s_.reps
-                    if s_.weight_kg * 100 + s_.reps > h["_best"]:
-                        h["_best"] = s_.weight_kg * 100 + s_.reps
-                        h["Best set"] = (f"{s_.weight_kg:g} kg × " if s_.weight_kg else "") + str(s_.reps)
-                    if s_.note:
-                        h["Notes"] = s_.note
-                df = pd.DataFrame(sorted(hist_rows.values(), key=lambda h: (h["Date"], h["Exercise"]), reverse=True))
-                st.dataframe(df.drop(columns="_best"), hide_index=True, width="stretch")
+            # warning box with the reschedule button(s) inside it
+            with st.container(key="missed_box", horizontal=True, vertical_alignment="center", gap="small"):
+                st.markdown("Missed this week: " + ", ".join(f"{m:%a %d %b}" for m in missed)
+                            + ". Trained but didn't log it? Use + › Log a training and pick that date.")
+                for m in missed:
+                    label = "Move it to a free day" if len(missed) == 1 else f"Move {m:%a %d %b}"
+                    if st.button(label, key=f"move_{m:%Y%m%d}", help="Move this session to a free day later this week"):
+                        flash("info", reschedule_missed(plan, m, today))
+                        store.save()
+                        st.rerun()
 
         for note_ in plan.notes:
             st.caption(note_)
-        plan_settings(expanded=False)
 
     # ---- linked nutrition targets
     st.markdown("#### This week's nutrition targets")
     st.caption("Linked to the plan: training days get more calories than rest days, leg days more protein.")
     monday = today - timedelta(days=today.weekday())
     kinds = {"rest": "Rest", "training": "Training", "leg_day": "Leg day"}
-    st.dataframe(pd.DataFrame([{
+    targets = week_targets(store.profile, monday, plan)
+    tdf = pd.DataFrame([{
         "Day": f"{t.day:%a %d %b}", "Type": kinds.get(t.day_type, t.day_type), "Session": t.session or "-",
         "Calories (kcal)": t.kcal, "Protein (g)": t.protein_g, "Carbs (g)": t.carbs_g, "Fat (g)": t.fat_g}
-        for t in week_targets(store.profile, monday, plan)]), hide_index=True, width="stretch")
+        for t in targets])
+    # session cells in the same colours as the badges on the day cards (badge tint on white, badge text colour)
+    badge = {"Upper": "background-color:#D6E9FA;color:#1c83e1", "Legs": "background-color:#FBEAD3;color:#e8890c",
+             "Full body": "background-color:#E8DCFD;color:#8f5cf7"}
+
+    def _session_style(t) -> str:
+        sess = plan.session_for(t.day) if plan is not None and t.session else None
+        if sess is None:
+            return ""
+        return badge["Legs" if "legs" in sess.focus else "Full body" if "full_body" in sess.focus else "Upper"]
+
+    styles = [_session_style(t) for t in targets]
+    st.dataframe(tdf.style.apply(lambda col: styles, subset=["Session"]), hide_index=True, width="stretch")
+
+    # history and plan settings side by side, under the targets (with no plan, settings sit open at the top)
+    if plan is not None:
+        h1, h2 = st.columns(2)
+        with h1:
+            training_history()
+        with h2:
+            plan_settings(expanded=False)
 
 # --------------------------------------------------------------------------- meal plan
 with tab_plan:
@@ -705,7 +989,7 @@ with tab_plan:
                        index=0 if llm else 1, disabled=llm is None,
                        help="AI suggests the meals; calories, protein and cost are always calculated from the "
                             "food data and checked. Needs OPENAI_API_KEY.")
-    if st.button("Generate meal plan"):
+    if st.button("Generate meal plan", type="primary"):
         try:
             if llm is not None and planner.startswith("AI"):
                 with st.spinner("AI is planning, the checker is checking..."):
@@ -722,25 +1006,84 @@ with tab_plan:
                     "ai_arranged": "Meals by AI, arranged by code to fit the budget and targets.",
                     "rules_fallback": "Planned by the rule-based planner (AI plan didn't pass the checks).",
                     }.get(mp.planner, "Planned by the rule-based planner."))
-        (st.error if hard else st.success)(
-            f"Week cost S${mp.week_cost_sgd:.2f} (checkout S${mp.checkout_cost_sgd:.2f}, pantry items last longer). "
-            + ("Hard constraints OK." if not hard else f"{len(hard)} hard violation(s)!"))
-        for x in v:
-            st.caption(f"{x['severity']}: {x['type']} {x['day'] or ''} - {x['detail']}")
+        # ---- week summary: a few headline numbers instead of banners
+        n_days = max(len(mp.days), 1)
+        avg_kcal = sum(d.total.kcal for d in mp.days) / n_days
+        avg_kcal_t = sum(d.target_kcal for d in mp.days) / n_days
+        avg_prot = sum(d.total.protein_g for d in mp.days) / n_days
+        avg_prot_t = sum(d.target_protein_g for d in mp.days) / n_days
+        with st.container(border=True, key="mp_summary"):
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("**Week cost**", f"S${mp.week_cost_sgd:.2f}",
+                      f"S${mp.budget_sgd - mp.week_cost_sgd:.2f} under budget" if mp.week_cost_sgd <= mp.budget_sgd
+                      else f"S${mp.week_cost_sgd - mp.budget_sgd:.2f} over budget",
+                      delta_color="normal" if mp.week_cost_sgd <= mp.budget_sgd else "inverse", delta_arrow="off",
+                      help="Hawker meals + fresh groceries + the share of pantry items (rice, oats...) eaten this week.")
+            k2.metric("**At the checkout**", f"S${mp.checkout_cost_sgd:.2f}",
+                      help="What you pay for whole packs. Pantry items last beyond this week.")
+            k3.metric("**Calories / day**", f"{avg_kcal:,.0f}", f"{avg_kcal / avg_kcal_t:.0%} of target",
+                      delta_color="off", delta_arrow="off")
+            k4.metric("**Protein / day**", f"{avg_prot:.0f} g", f"{avg_prot / avg_prot_t:.0%} of target",
+                      delta_color="off", delta_arrow="off")
+            if hard:
+                st.error(f"{len(hard)} rule(s) broken - see below.", icon="⚠️")
+            else:
+                st.markdown(":green-badge[✓ Budget, allergies and diet respected]")
         for n in mp.notes:
-            st.warning(n)
-        for d in mp.days:
-            with st.expander(f"{d.day:%a %d %b} ({d.day_type}) - {d.total.kcal:.0f}/{d.target_kcal} kcal, "
-                             f"{d.total.protein_g:.0f}/{d.target_protein_g} g protein"):
-                for m in d.meals:
-                    st.markdown(f"- **{m.slot}**: {m.name} x{m.scale:g} - {m.macros.kcal:.0f} kcal, "
-                                f"{m.macros.protein_g:.0f} g protein, S${m.cost_sgd:.2f}")
-                    if m.ingredients:
-                        names = load_groceries()
-                        st.caption("  " + ", ".join(f"{names[g].name} {grams:.0f} g" for g, grams in m.ingredients.items()
-                                                    if g in names))
-        st.markdown("**Grocery list**")
-        st.dataframe(pd.DataFrame([g.model_dump() for g in mp.groceries]), hide_index=True)
+            st.caption(f"ℹ️ {n}")
+        if v:  # checker findings in plain words, folded away (the per-day bars already show calories/protein)
+            kind_txt = {"kcal_off_target": "Calories off target", "protein_short": "Protein short"}
+            with st.expander(f"Checker notes ({len(v)})"):
+                for x in v:
+                    when = f"{date.fromisoformat(str(x['day'])):%a %d %b}: " if x.get("day") else ""
+                    sev = "⚠️ " if x["severity"] in ("critical", "high") else ""
+                    st.markdown(f"- {sev}{when}{kind_txt.get(x['type'], x['type'].replace('_', ' ').capitalize())}"
+                                f" - {x['detail']}")
+
+        # ---- one tab per day, a card per meal
+        st.markdown("#### Your week")
+        day_kind = {"leg_day": ":orange-badge[Leg day]", "training": ":blue-badge[Training day]",
+                    "rest": ":gray-badge[Rest day]"}
+        slot_icon = {"breakfast": "🌅", "lunch": "🍱", "dinner": "🍽️", "snack": "🍎"}
+        names = load_groceries()
+        for t_, d in zip(st.tabs([f"{d.day:%a %d}" for d in mp.days]), mp.days):
+            with t_:
+                st.markdown(f"**{d.day:%A %d %B}** &nbsp; {day_kind.get(d.day_type, d.day_type)}")
+                p1, p2 = st.columns(2)
+                p1.progress(min(d.total.kcal / d.target_kcal, 1.0),
+                            text=f"Calories: {d.total.kcal:,.0f} of {d.target_kcal:,} kcal")
+                p2.progress(min(d.total.protein_g / d.target_protein_g, 1.0),
+                            text=f"Protein: {d.total.protein_g:.0f} of {d.target_protein_g} g")
+                meals = [m for m in d.meals if m.scale > 0]
+                for col, m in zip(st.columns(max(len(meals), 1)), meals):
+                    with col.container(border=True, height="stretch"):
+                        st.caption(f"{slot_icon.get(m.slot, '')} {m.slot.title()}")
+                        st.markdown(f"**{m.name.replace(' (hawker)', '')}**")
+                        tags = ":violet-badge[Hawker]" if m.kind == "hawker" else ":green-badge[Home-cooked]"
+                        if m.scale != 1:
+                            tags += f" :gray-badge[{m.scale:g}× portion]"
+                        st.markdown(tags)
+                        st.markdown(f"{m.macros.kcal:.0f} kcal · {m.macros.protein_g:.0f} g protein  \n"
+                                    f"S${m.cost_sgd:.2f}")
+                        if m.ingredients:
+                            st.caption(", ".join(f"{names[g].name} {grams:.0f} g"
+                                                 for g, grams in m.ingredients.items() if g in names))
+
+        # ---- grocery list, readable
+        st.markdown("#### Grocery list")
+        groc = pd.DataFrame([{
+            "Item": g.name, "Needed": f"{g.grams:,.0f} g", "Buy": f"{g.packs} × {g.pack_desc}",
+            "Price": g.cost_sgd, "Used this week": g.used_cost_sgd, "Pantry staple": g.pantry}
+            for g in sorted(mp.groceries, key=lambda g: g.name.lower())])
+        st.dataframe(groc, hide_index=True, width="stretch", column_config={
+            "Price": st.column_config.NumberColumn("Price", format="S$%.2f", help="Paid at the checkout (whole packs)."),
+            "Used this week": st.column_config.NumberColumn("Used this week", format="S$%.2f",
+                                                            help="The part of the pack you eat this week."),
+            "Pantry staple": st.column_config.CheckboxColumn("Pantry staple", help="Keeps for weeks; the rest is "
+                                                             "left over for next week."),
+        })
+        st.caption(f"Groceries at the checkout S${sum(g.cost_sgd for g in mp.groceries):.2f} · "
+                   f"hawker meals S${mp.hawker_cost_sgd:.2f}")
 
 # --------------------------------------------------------------------------- chat
 with tab_chat:

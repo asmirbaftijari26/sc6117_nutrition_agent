@@ -14,10 +14,10 @@ headingFontWeights = [800, 700, 600, 600, 600, 600]  # h1..h6
 baseFontSize = 15  # Montserrat runs wide; 15 px reads like 16 px of the default font
 
 [theme.sidebar]
-backgroundColor = "#4E634E"          # side panel
-secondaryBackgroundColor = "#3E503E" # inputs and expanders in it
+backgroundColor = "#000000"          # side panel
+secondaryBackgroundColor = "#1E1E1E" # inputs, expanders and pop-ups (calendar, dropdowns) in it
 textColor = "#F2FFF2"
-primaryColor = "#C8F0C2"             # sliders, focus rings
+primaryColor = "#C8F0C2"             # sliders, chips, selected calendar day
 linkColor = "#C8F0C2"
-borderColor = "#6F866F"
+borderColor = "#3C3C3C"
 headingFontWeights = [800, 700, 600, 600, 600, 600]  # not inherited from [theme]

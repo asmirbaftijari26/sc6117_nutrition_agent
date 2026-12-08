@@ -341,7 +341,7 @@ def check_meal_plan(mp: MealPlan, profile: Profile) -> list[dict]:
                           "detail": f"{m.name} contains {sorted(set(m.contains) & excluded)} ({profile.diet})"})
         if abs(d.total.kcal - d.target_kcal) > 0.15 * d.target_kcal:
             v.append({"type": "kcal_off_target", "severity": "low", "day": str(d.day),
-                      "detail": f"{d.total.kcal:.0f} vs target {d.target_kcal}"})
+                      "detail": f"{d.total.kcal:.0f} kcal vs target {d.target_kcal} kcal"})
         if d.total.protein_g < 0.85 * d.target_protein_g:
             v.append({"type": "protein_short", "severity": "low", "day": str(d.day),
                       "detail": f"{d.total.protein_g:.0f} g vs target {d.target_protein_g} g"})
