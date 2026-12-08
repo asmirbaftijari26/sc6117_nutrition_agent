@@ -48,8 +48,12 @@ def sessions_for(exercise: str, log: list[SetLog]) -> list[tuple[date, list[SetL
 
 def recommend(p: Prescription, log: list[SetLog], gap_factor: float = 1.0) -> Recommendation:
     hist = sessions_for(p.exercise, log)
-    reps = f"{p.sets} x {p.rep_min}-{p.rep_max}"
+    reps = p.target
     if not hist:
+        if p.increment_kg <= 0:  # bodyweight / band: nothing to pick, progress with reps
+            what = "hold as long as you can with good form" if p.unit == "s" else "do as many good reps as you can"
+            return Recommendation(exercise=p.exercise, action="start", next_weight_kg=None, target_reps=reps,
+                                  reason=f"First time: {what}, stopping 2-3 short of failure (RPE ~7).")
         return Recommendation(exercise=p.exercise, action="start", next_weight_kg=None, target_reps=reps,
                               reason="No history yet: pick a weight you could lift for 2-3 more reps (RPE ~7).")
     last_day, last_sets = hist[-1]
@@ -66,7 +70,8 @@ def recommend(p: Prescription, log: list[SetLog], gap_factor: float = 1.0) -> Re
             return Recommendation(exercise=p.exercise, action="add_reps", next_weight_kg=work or None, target_reps=reps,
                                   reason="All sets at the top of the range: use a harder variation or add load.")
         return Recommendation(exercise=p.exercise, action="repeat", next_weight_kg=work or None, target_reps=reps,
-                              reason="Add a rep or two per set until you reach the top of the range.")
+                              reason=("Hold 5-10 s longer per set" if p.unit == "s" else "Add a rep or two per set")
+                              + " until you reach the top of the range.")
 
     # Stall: best e1RM of each of the last N sessions never beat the session before it.
     bests = [max(e1rm(s.weight_kg, s.reps) for s in sets) for _, sets in hist]

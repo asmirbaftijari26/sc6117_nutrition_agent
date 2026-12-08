@@ -49,6 +49,13 @@ SPLITS = {
     6: ("Push / pull / legs x2", ["PUSH", "PULL", "LEGS", "PUSH", "PULL", "LEGS"]),
 }
 
+TIMED = {"Plank"}  # held for time, not counted in reps
+# Extra slots used when equipment/level leave a session with fewer than MIN_EXERCISES (e.g. bodyweight only).
+TOP_UP = {"upper": [("core", "isolation"), ("triceps", "isolation"), ("biceps", "isolation"), ("rear_delt", "isolation")],
+          "legs": [("core", "isolation"), ("lunge", "accessory"), ("calves", "isolation")],
+          "full_body": [("core", "isolation"), ("lunge", "accessory"), ("triceps", "isolation")]}
+MIN_EXERCISES = 4
+
 FALLBACK = {
     "v_pull": ["h_pull"], "h_pull": ["v_pull"], "knee_flexion": ["hinge"], "chest_iso": ["h_push"],
     "lateral_raise": ["v_push"], "rear_delt": ["h_pull"], "biceps": ["h_pull"], "triceps": ["h_push"],
@@ -129,11 +136,14 @@ def _prescribe(e: Exercise, role: str, goal: str, level: str) -> Prescription:
         sets = min(sets, 3)
     if not e.loaded:  # bodyweight/band: progress with reps
         rmin, rmax = max(rmin, 8), max(rmax, 15)
+    unit = "reps"
     if e.pattern == "core":
         rmin, rmax = 8, 15
+    if e.name in TIMED:
+        rmin, rmax, unit = 20, 45, "s"
     return Prescription(exercise=e.name, pattern=e.pattern, equipment=list(e.equipment), sets=sets,
                         rep_min=rmin, rep_max=rmax, rpe=7.0, load_pct=100.0, lower_body=e.lower_body,
-                        increment_kg=e.increment_kg)
+                        increment_kg=e.increment_kg, unit=unit)
 
 
 def build_session(key: str, day: str, profile: Profile, variant_avoid: set[str]) -> Session:
@@ -156,6 +166,13 @@ def build_session(key: str, day: str, profile: Profile, variant_avoid: set[str])
             continue
         used.add(e.name)
         chosen.append(_prescribe(e, role, profile.training_goal, profile.level))
+    for pattern, role in TOP_UP[focus[0]]:
+        if len(chosen) >= min(MIN_EXERCISES, max_ex):
+            break
+        e = _choose(pattern, role, equipment, profile.level, profile.training_goal, used)
+        if e is not None and not (e.lower_body and "upper" in focus):
+            used.add(e.name)
+            chosen.append(_prescribe(e, role, profile.training_goal, profile.level))
     return Session(day=day, name=name, focus=focus, exercises=chosen)
 
 

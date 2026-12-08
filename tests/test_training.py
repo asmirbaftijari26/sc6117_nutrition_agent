@@ -151,3 +151,13 @@ def test_calorie_floor():
     p = Profile(sex="female", weight_kg=42, height_cm=150, age=55, activity="sedentary", goal="cut")
     t = targets_for(p, START)
     assert t.kcal >= 1200 and t.notes
+
+
+def test_bodyweight_only_sessions_are_topped_up_and_planks_are_timed():
+    p = Profile(equipment=["bodyweight"], available_days=["Mon", "Wed", "Fri", "Sun"], days_per_week=4)
+    plan = generate_plan(p, START)
+    assert all(len(s.exercises) >= 4 for s in plan.weeks[0].sessions)
+    assert not check_training_plan(plan, p)
+    plank = next(x for s in plan.weeks[0].sessions for x in s.exercises if x.exercise == "Plank")
+    assert plank.unit == "s" and plank.target.endswith(" s")
+    assert "hold" in recommend(plank, []).reason  # first-time advice fits a timed hold, not "pick a weight"

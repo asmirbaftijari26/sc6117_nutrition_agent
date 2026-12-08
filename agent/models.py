@@ -109,6 +109,11 @@ class Prescription(BaseModel):
     load_pct: float = 100.0  # working load relative to the block's week-1 load
     lower_body: bool = False
     increment_kg: float = 2.5
+    unit: str = "reps"  # reps | s (timed holds such as the plank: rep_min/rep_max are seconds)
+
+    @property
+    def target(self) -> str:
+        return f"{self.sets} x {self.rep_min}-{self.rep_max}{' s' if self.unit == 's' else ''}"
 
 
 class Session(BaseModel):

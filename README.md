@@ -1,4 +1,4 @@
-# Makan & Lift: nutrition and training agent (SC6117 capstone, track 3)
+# Eat & Lift lah: nutrition and training coach for Singapore food (SC6117 capstone, track 3)
 
 Take a photo of your chicken rice and get a rough idea of what you ate. Get a gym plan that progresses week by week. The two are linked: you get more protein on leg day and fewer calories on a cut.
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from datetime import date, timedelta
 
 import pandas as pd
@@ -23,9 +24,14 @@ from agent.targets import week_targets
 from agent.training.constraints import check_training_plan
 from agent.training.exercises import EQUIPMENT
 from agent.training.planner import generate_plan
-from agent.training.progression import missed_sessions, next_session, reschedule_missed
+from agent.training.progression import (
+    gap_factor, missed_sessions, next_session, recommend, reschedule_missed, sessions_for,
+)
 
-st.set_page_config(page_title="Makan & Lift - nutrition and training agent", layout="wide")
+st.set_page_config(page_title="Eat & Lift lah - nutrition and training coach", page_icon="💪", layout="wide")
+st.title("Eat & Lift lah")
+st.caption("Your nutrition & training coach for Singapore food")
+st.sidebar.markdown("## 💪 Eat & Lift lah")
 
 # --------------------------------------------------------------------------- state
 user_id = st.sidebar.text_input("User id", value="demo")
@@ -95,6 +101,33 @@ if (notice := attribution()) is not None:
     st.sidebar.caption(notice)
 else:
     st.sidebar.caption("Food values are approximations; run the HPB sync (see README) for official values.")
+
+# Training tab: responsive cards (wrap onto more rows on narrow screens instead of squeezing).
+TRAIN_CSS = """<style>
+.el-grid{display:grid;gap:.6rem;margin:.2rem 0 1rem}
+.el-cards{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.el-week{grid-template-columns:repeat(auto-fill,minmax(135px,1fr))}
+.el-card,.el-day{border:1px solid rgba(128,128,128,.35);border-radius:.6rem;padding:.65rem .8rem}
+.el-day{min-height:7.2rem}
+.el-rest{opacity:.6;border-style:dashed}
+.el-today{border-color:#ff4b4b;box-shadow:inset 0 0 0 1px #ff4b4b}
+.el-value{font-weight:600;font-size:1.05rem;margin:.15rem 0}
+.el-date{font-size:.85rem;margin-bottom:.4rem}
+.el-name{font-weight:600;margin-bottom:.3rem}
+.el-meta{font-size:.8rem;opacity:.72;margin-top:.3rem}
+.el-badge{display:inline-block;font-size:.72rem;padding:.05rem .45rem;border-radius:.4rem;margin-right:.2rem}
+.el-upper{background:rgba(28,131,225,.18);color:#1c83e1}
+.el-legs{background:rgba(232,137,12,.18);color:#e8890c}
+.el-full{background:rgba(128,61,245,.18);color:#8f5cf7}
+.el-done{background:rgba(33,195,84,.18);color:#21c354}
+.el-missed{background:rgba(255,43,43,.16);color:#ff4b4b}
+.el-now{background:rgba(255,75,75,.16);color:#ff4b4b}
+</style>"""
+
+
+def esc(text) -> str:
+    return html.escape(str(text))
+
 
 tab_log, tab_day, tab_train, tab_plan, tab_chat = st.tabs(
     ["Log a meal", "Today & week", "Training", "Meal plan", "Coach chat"])
@@ -225,70 +258,203 @@ with tab_day:
 # --------------------------------------------------------------------------- training
 with tab_train:
     plan = store.state.plan
-    c1, c2 = st.columns([1, 3])
-    n_weeks = c1.number_input("Weeks", 4, 16, 8, step=4)
-    if c1.button("Generate plan from profile"):
-        store.state.plan = generate_plan(store.profile, today, n_weeks=int(n_weeks))
-        store.save()
-        st.rerun()
+    log = store.state.training_log
+    logged_days = {s.day for s in log}
+
+    def plan_settings(expanded: bool) -> None:
+        with st.expander("Plan settings: create or regenerate", expanded=expanded):
+            st.caption("Built from your profile (sidebar): goal, level, equipment, available days and session length. "
+                       "Regenerating replaces the current plan; your logged sets are kept.")
+            c1, c2 = st.columns([1, 2])
+            n_weeks = c1.number_input("Weeks", 4, 16, 8, step=4, help="Plans run in 4-week blocks; week 4 is a deload.")
+            if c2.button("Generate plan from profile", type="primary" if plan is None else "secondary"):
+                store.state.plan = generate_plan(store.profile, today, n_weeks=int(n_weeks))
+                store.save()
+                st.rerun()
+
     if plan is None:
-        st.info("No plan yet - fill in your profile (sidebar) and generate one.")
+        st.info("No training plan yet. Check your goal, level, equipment and available days under **Profile** in the "
+                "sidebar, then generate a plan.")
+        plan_settings(expanded=True)
     else:
         violations = check_training_plan(plan, store.profile)
-        c2.markdown(f"**{plan.split}**, {plan.days_per_week} days/week from {plan.start:%d %b %Y}. "
-                    + ("Constraint check: OK" if not violations else f"Constraint check: {len(violations)} issue(s)"))
+        cur = plan.week_for(today)
+        cur_idx = cur.index if cur else (1 if today < plan.start else len(plan.weeks))
+
+        def session_date(week_index: int, day: str) -> date:
+            week_start = plan.start + timedelta(days=7 * (week_index - 1))
+            return week_start + timedelta(days=(WEEKDAYS.index(day) - plan.start.weekday()) % 7)
+
+        # ---- overview cards
+        cur_wk = plan.weeks[cur_idx - 1]
+        done = sum(session_date(cur_idx, s.day) in logged_days for s in cur_wk.sessions)
+        cards = [
+            ("Programme", plan.split, f"{plan.days_per_week} sessions a week, {plan.level}"),
+            ("This week", f"Week {cur_idx} of {len(plan.weeks)}",
+             "Deload week: recover" if cur_wk.deload else f"Block week {(cur_idx - 1) % 4 + 1} of 4"),
+            ("Sessions done", f"{done} / {len(cur_wk.sessions)}", "this week"),
+            ("Plan check", "OK" if not violations else f"{len(violations)} issue(s)",
+             "equipment, rest days, load and volume jumps"),
+        ]
+        st.markdown(TRAIN_CSS + "<div class='el-grid el-cards'>" + "".join(
+            f"<div class='el-card'><div class='el-meta'>{esc(label)}</div><div class='el-value'>{esc(value)}</div>"
+            f"<div class='el-meta'>{esc(sub)}</div></div>" for label, value, sub in cards) + "</div>",
+            unsafe_allow_html=True)
         for v in violations:
-            c2.warning(f"{v['type']} (week {v['week']}): {v['detail']}")
-        for n in plan.notes:
-            c2.caption(n)
-        wk = plan.week_for(today) or plan.weeks[0]
-        st.markdown(f"### Week {wk.index}" + (" - deload" if wk.deload else ""))
-        cols = st.columns(max(1, len(wk.sessions)))
-        for col, sess in zip(cols, wk.sessions):
-            col.markdown(f"**{sess.day} - {sess.name}**")
-            for p in sess.exercises:
-                col.markdown(f"- {p.exercise}: {p.sets}x{p.rep_min}-{p.rep_max} @RPE {p.rpe:g}")
+            st.warning(f"{v['type']} (week {v['week']}): {v['detail']}")
 
-        st.markdown("### Next session")
-        n = next_session(plan, store.state.training_log, today)
+        # ---- week picker + calendar
+        sel = st.segmented_control(
+            "Week", [w.index for w in plan.weeks], default=cur_idx, key="train_week",
+            format_func=lambda i: f"W{i}" + (" (deload)" if plan.weeks[i - 1].deload else "") + (" (now)" if i == cur_idx else ""))
+        wk = plan.weeks[(sel or cur_idx) - 1]
+        top = max((p.load_pct for s in wk.sessions for p in s.exercises), default=100)
+        rpe = max((p.rpe for s in wk.sessions for p in s.exercises), default=7)
+        st.caption(f"Load {top:g} % of week 1 · effort up to RPE {rpe:g} · {wk.total_sets} sets this week")
+        if wk.deload:
+            st.info("Deload week: about 60 % of the usual sets at 90 % load, so your body can recover before the next block.")
+
+        week_start = plan.start + timedelta(days=7 * (wk.index - 1))
+        cells = []
+        for i in range(7):
+            d = week_start + timedelta(days=i)
+            s = wk.session_on(WEEKDAYS[d.weekday()])
+            head = f"<div class='el-date'><b>{d:%a}</b> {d:%d %b}{' <span class=\"el-badge el-now\">today</span>' if d == today else ''}</div>"
+            if s is None:
+                cells.append(f"<div class='el-day el-rest{' el-today' if d == today else ''}'>{head}"
+                             "<div class='el-meta'>Rest day</div></div>")
+                continue
+            kind = "Legs" if "legs" in s.focus else "Full body" if "full_body" in s.focus else "Upper"
+            status = ("<span class='el-badge el-done'>Done</span>" if d in logged_days else
+                      "<span class='el-badge el-missed'>Missed</span>" if d < today else "")
+            cells.append(
+                f"<div class='el-day{' el-today' if d == today else ''}'>{head}"
+                f"<div class='el-name'>{esc(s.name.replace(' (legs)', ''))}</div>"
+                f"<span class='el-badge el-{kind.split()[0].lower()}'>{kind}</span> {status}"
+                f"<div class='el-meta'>{len(s.exercises)} exercises · {s.total_sets} sets</div></div>")
+        st.markdown("<div class='el-grid el-week'>" + "".join(cells) + "</div>", unsafe_allow_html=True)
+
+        # ---- session details
+        gap, gap_note = gap_factor(log, today)
+        tabs = st.tabs([f"{s.day} · {s.name}" for s in wk.sessions])
+        for t, s in zip(tabs, wk.sessions):
+            with t:
+                rows = []
+                for p in s.exercises:
+                    r = recommend(p, log, gap)
+                    if p.increment_kg <= 0 or not r.next_weight_kg:
+                        weight = "Bodyweight" if p.increment_kg <= 0 else "Pick one at RPE ~7"
+                    else:
+                        weight = f"{r.next_weight_kg * (0.9 if wk.deload else 1):g} kg"
+                    hist = sessions_for(p.exercise, log)
+                    last = ""
+                    if hist:
+                        day_, sets_ = hist[-1]
+                        w = max(x.weight_kg for x in sets_)
+                        unit = " s" if p.unit == "s" else ""
+                        last = (f"{w:g} kg × " if w else "") + ", ".join(f"{x.reps}{unit}" for x in sets_) + f" ({day_:%d %b})"
+                    rows.append({"Exercise": p.exercise, "Sets × reps": p.target.replace(" x ", " × "),
+                                 "Effort": f"RPE {p.rpe:g}", "Weight": weight, "Last time": last or "-",
+                                 "Equipment": ", ".join(e for e in p.equipment) or "bodyweight"})
+                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+                st.caption(f"{session_date(wk.index, s.day):%A %d %b} · about {store.profile.session_minutes} min. "
+                           "RPE 7 = you could do about 3 more reps; RPE 8 = about 2 more.")
+
+        # ---- next session
+        n = next_session(plan, log, today)
         if n["session"]:
-            st.markdown(f"**{n['date']:%a %d %b} - {n['session'].name}**" + (" (deload)" if n["deload"] else ""))
-            if n["note"]:
-                st.info(n["note"])
-            st.dataframe(pd.DataFrame([r.model_dump() for r in n["recommendations"]]), hide_index=True)
+            with st.container(border=True):
+                when = "Today" if n["date"] == today else f"{n['date']:%A %d %b}"
+                st.markdown(f"#### Next session: {n['session'].name} · {when}"
+                            + (" :orange-badge[deload]" if n["deload"] else ""))
+                if n["note"]:
+                    st.info(n["note"])
+                act = {"start": "New: find your weight", "increase": "Increase", "repeat": "Same weight",
+                       "add_reps": "Add reps", "deload": "Reset lighter", "hold": "Hold (pain noted)"}
 
-        missed = [m for m in missed_sessions(plan, store.state.training_log, today) if m >= today - timedelta(days=6)]
+                def todo(p, r):
+                    if p.increment_kg <= 0:
+                        return ("Bodyweight", "First time" if r.action == "start" else
+                                "Add time" if p.unit == "s" else "Add reps")
+                    return (f"{r.next_weight_kg:g} kg" if r.next_weight_kg else "Pick one", act.get(r.action, r.action))
+
+                st.dataframe(pd.DataFrame([{
+                    "Exercise": r.exercise, "Do": todo(p, r)[1], "Weight": todo(p, r)[0],
+                    "Sets × reps": r.target_reps.replace(" x ", " × "), "Why": r.reason}
+                    for p, r in zip(n["session"].exercises, n["recommendations"])]),
+                    hide_index=True, width="stretch",
+                    column_config={"Why": st.column_config.TextColumn(width="large")})
+
+        missed = [m for m in missed_sessions(plan, log, today) if m >= today - timedelta(days=6)]
         if missed:
-            st.warning("Missed this week: " + ", ".join(f"{m:%a %d %b}" for m in missed))
-            m = st.selectbox("Reschedule which?", missed, format_func=lambda d: f"{d:%a %d %b}")
-            if st.button("Reschedule safely"):
+            st.warning("Missed this week: " + ", ".join(f"{m:%a %d %b}" for m in missed)
+                       + ". Trained but didn't log it? Log the sets below with that date.")
+            c1, c2 = st.columns([2, 1])
+            m = c1.selectbox("Reschedule which?", missed, format_func=lambda d: f"{d:%a %d %b}")
+            if c2.button("Move it to a free day"):
                 st.info(reschedule_missed(plan, m, today))
                 store.save()
 
-        st.markdown("### Log sets")
-        all_ex = sorted({p.exercise for wk_ in plan.weeks for s_ in wk_.sessions for p in s_.exercises})
-        with st.form("sets"):
-            ex = st.selectbox("Exercise", all_ex)
-            c = st.columns(4)
-            n_sets = c[0].number_input("Sets", 1, 10, 3)
-            wt = c[1].number_input("Weight (kg)", 0.0, 500.0, 20.0, step=0.5)
-            reps = c[2].number_input("Reps per set", 1, 50, 8)
-            rpe = c[3].number_input("RPE (optional)", 0.0, 10.0, 0.0, step=0.5)
-            note = st.text_input("Note (any pain? tell us here)")
-            if st.form_submit_button("Log"):
-                store.add_sets([SetLog(day=today, exercise=ex, weight_kg=wt, reps=int(reps), rpe=rpe or None, note=note)
-                                for _ in range(int(n_sets))])
-                check = screen(note)
-                if check.flags:
-                    st.error(check.message)
-                st.success("Logged")
-        if store.state.training_log:
-            st.dataframe(pd.DataFrame([s.model_dump() for s in store.state.training_log[-30:]]), hide_index=True)
+        # ---- logging
+        st.markdown("#### Log sets")
+        first = [p.exercise for p in (n["session"].exercises if n["session"] else [])]
+        all_ex = first + sorted({p.exercise for w in plan.weeks for s in w.sessions for p in s.exercises} - set(first))
+        rx = {}  # prescription per exercise: next session first, then this week, then anything in the plan
+        for s_ in ([n["session"]] if n["session"] else []) + cur_wk.sessions + [s_ for w in plan.weeks for s_ in w.sessions]:
+            for p_ in s_.exercises:
+                rx.setdefault(p_.exercise, p_)
+        c = st.columns([3, 2])
+        ex = c[0].selectbox("Exercise", all_ex, help="Exercises of your next session come first.")
+        day = c[1].date_input("Date", today, max_value=today)
+        p = rx[ex]
+        r = recommend(p, log, gap)
+        c = st.columns(4)
+        n_sets = c[0].number_input("Sets", 1, 10, p.sets, key=f"sets_{ex}")
+        wt = c[1].number_input("Weight (kg)", 0.0, 500.0, float(r.next_weight_kg or 0.0), step=0.5, key=f"wt_{ex}",
+                               help="0 for bodyweight exercises.")
+        reps = c[2].number_input("Seconds per set" if p.unit == "s" else "Reps per set", 1, 300 if p.unit == "s" else 50,
+                                 p.rep_max if p.unit == "s" else p.rep_min, key=f"reps_{ex}")
+        rpe_in = c[3].number_input("RPE (optional)", 0.0, 10.0, 0.0, step=0.5, key=f"rpe_{ex}")
+        note = st.text_input("Note: any pain? Tell us here and the load won't go up", key=f"note_{ex}")
+        if st.button("Log sets", type="primary"):
+            store.add_sets([SetLog(day=day, exercise=ex, weight_kg=wt, reps=int(reps), rpe=rpe_in or None, note=note)
+                            for _ in range(int(n_sets))])
+            check = screen(note)
+            if check.flags:
+                st.error(check.message)
+            st.success(f"Logged {int(n_sets)} × {int(reps)}{' s' if p.unit == 's' else ''} {ex}"
+                       + (f" at {wt:g} kg" if wt else "") + f" on {day:%d %b}.")
 
-    st.markdown("### This week's nutrition targets (linked to the plan)")
+        if log:
+            with st.expander("Training history"):
+                hist_rows = {}
+                for s_ in log:
+                    k = (s_.day, s_.exercise)
+                    h = hist_rows.setdefault(k, {"Date": s_.day, "Exercise": s_.exercise, "Sets": 0, "Best set": "",
+                                                 "_best": -1.0, "Volume (kg)": 0.0, "Notes": ""})
+                    h["Sets"] += 1
+                    h["Volume (kg)"] += s_.weight_kg * s_.reps
+                    if s_.weight_kg * 100 + s_.reps > h["_best"]:
+                        h["_best"] = s_.weight_kg * 100 + s_.reps
+                        h["Best set"] = (f"{s_.weight_kg:g} kg × " if s_.weight_kg else "") + str(s_.reps)
+                    if s_.note:
+                        h["Notes"] = s_.note
+                df = pd.DataFrame(sorted(hist_rows.values(), key=lambda h: (h["Date"], h["Exercise"]), reverse=True))
+                st.dataframe(df.drop(columns="_best"), hide_index=True, width="stretch")
+
+        for note_ in plan.notes:
+            st.caption(note_)
+        plan_settings(expanded=False)
+
+    # ---- linked nutrition targets
+    st.markdown("#### This week's nutrition targets")
+    st.caption("Linked to the plan: training days get more calories than rest days, leg days more protein.")
     monday = today - timedelta(days=today.weekday())
-    st.dataframe(pd.DataFrame([t.model_dump(exclude={"notes"}) for t in week_targets(store.profile, monday, plan)]),
-                 hide_index=True)
+    kinds = {"rest": "Rest", "training": "Training", "leg_day": "Leg day"}
+    st.dataframe(pd.DataFrame([{
+        "Day": f"{t.day:%a %d %b}", "Type": kinds.get(t.day_type, t.day_type), "Session": t.session or "-",
+        "Calories (kcal)": t.kcal, "Protein (g)": t.protein_g, "Carbs (g)": t.carbs_g, "Fat (g)": t.fat_g}
+        for t in week_targets(store.profile, monday, plan)]), hide_index=True, width="stretch")
 
 # --------------------------------------------------------------------------- meal plan
 with tab_plan:
