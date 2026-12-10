@@ -35,12 +35,13 @@ class OpenAILLM:
         self.client = OpenAI(api_key=key)
         self.model = model or config.OPENAI_MODEL
 
-    def structured(self, system: str, text: str, schema: type[T], images: list[bytes] | None = None) -> T:
+    def structured(self, system: str, text: str, schema: type[T], images: list[bytes] | None = None,
+                   model: str | None = None) -> T:
         content: list[dict[str, Any]] = [{"type": "text", "text": text}]
         for img in images or []:
             content.append(image_part(img, sniff_mime(img)))
         resp = self.client.chat.completions.parse(
-            model=self.model,
+            model=model or self.model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
             response_format=schema,
         )

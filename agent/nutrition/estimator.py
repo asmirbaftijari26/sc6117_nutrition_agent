@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -31,6 +32,8 @@ MANUAL_CV = 0.10  # calories the user typed (stall sign, packaging, or their own
 MAX_ADDON_QUESTIONS = 2
 HPB_LIVE_MIN_SCORE = 0.75
 HPB_LIVE_CV = 0.25
+MACRO_FIELDS = ("protein_g", "carbs_g", "fat_g")
+_NAME_STOPWORDS = {"with", "and", "the", "a", "an", "of", "in"}
 
 
 class Question(BaseModel):
@@ -58,6 +61,8 @@ class ItemEstimate(BaseModel):
     allergen_warnings: list[str] = Field(default_factory=list)
     label_facts: LabelFacts | None = None
     amount: float | None = None  # g/ml consumed for packaged food
+    macros_missing: list[str] = Field(default_factory=list)  # e.g. ["fat_g"]: not known, not 0
+    label_check: bool = False  # the label was hard to read or doesn't add up: the user should check it
     confirmed: bool = False
 
 
@@ -135,6 +140,9 @@ class MealPipeline:
         if rec.is_packaged and not not_packaged and not known:
             if rec.barcode:
                 return self._packaged(rec.packaged_name or text, None, None, rec.barcode)
+            known_facts = self._facts_by_name(rec.packaged_name or text or "")
+            if known_facts is not None:
+                return self._label_estimate(known_facts, "label", text, [self._remembered_note(known_facts)])
             # Do not guess packaged food: ask for the label.
             item = ItemEstimate(
                 label=rec.packaged_name or (text or "packaged food"),
@@ -261,19 +269,44 @@ class MealPipeline:
         if barcode:
             facts = self._facts_from_cache(barcode) or self.barcode_lookup(barcode)
             source = "barcode"
-            if facts:
-                self.memory.packaged[barcode] = facts.model_dump()
         if facts is None and (label_text or label_image):
             facts = self.rec.read_label(label_text, label_image)
             source = "label"
-            if barcode:
-                self.memory.packaged[barcode] = facts.model_dump()
         if facts is None:
             it = ItemEstimate(label=text or f"barcode {barcode}", source="barcode",
                               notes=["Barcode not found - please photograph the nutrition label."],
                               questions=[Question(key="label", text="Can you send the nutrition label?")])
             return MealEstimate(items=[it])
-        it = ItemEstimate(label=facts.product or (text or "packaged food"), source=source, cv=LABEL_CV, label_facts=facts)
+        notes, ok = self._check_label(facts)
+        ok = ok and self._usable(facts)
+        name = facts.product if facts.product and facts.product != "packaged food" else (text or "packaged food")
+        if not ok and source == "label" and facts.barcode:
+            # The table was hard to read, but the barcode was legible: try the product database.
+            alt = self._facts_from_cache(facts.barcode) or self.barcode_lookup(facts.barcode)
+            if alt is not None and self._usable(alt):
+                alt_notes, alt_ok = self._check_label(alt)
+                if alt_ok or not self._usable(facts):
+                    facts, source, ok = alt, "barcode", alt_ok
+                    notes = [f"The nutrition table was hard to read, so these numbers come from barcode "
+                             f"{alt.barcode or ''} (Open Food Facts)."] + alt_notes
+        if not ok:
+            known = self._facts_by_name(name)
+            if known is not None:  # a label the user gave or checked before beats a doubtful reading
+                return self._label_estimate(known, "label", text, [self._remembered_note(known)], check=False)
+        if not self._usable(facts):
+            it = ItemEstimate(label=name, source="label", notes=[
+                "I can't read the nutrition table in this photo (only the front of the pack, or the table is "
+                "cut off, folded or sideways). Photograph the table straight on, or type its values."],
+                questions=[Question(key="label", text="Can you send the nutrition table from the back of the pack?")])
+            return MealEstimate(items=[it], notes=["Waiting for the nutrition table."])
+        if ok:
+            self._remember_facts(facts, barcode)
+        return self._label_estimate(facts, source, text, notes, check=not ok)
+
+    def _label_estimate(self, facts: LabelFacts, source: str, text: str | None, notes: list[str],
+                        check: bool = False) -> MealEstimate:
+        it = ItemEstimate(label=facts.product or (text or "packaged food"), source=source, cv=LABEL_CV,
+                          label_facts=facts, notes=list(notes), label_check=check)
         default_amount = facts.serving_size or facts.package_size or 100
         it.amount = default_amount
         it.questions = [Question(
@@ -284,23 +317,113 @@ class MealPipeline:
         self._compute_label(it)
         return self._total(MealEstimate(items=[it]))
 
+    @staticmethod
+    def _usable(f: LabelFacts) -> bool:
+        """A label we can compute from: a nutrition panel with the energy per 100 g/ml or per serving."""
+        return f.nutrition_table_visible and (f.kcal_per_100 is not None or f.kcal_per_serving is not None)
+
+    @staticmethod
+    def _check_label(f: LabelFacts) -> tuple[list[str], bool]:
+        """Checks that need no model: energy ~ 4 x protein + 4 x carbs + 9 x fat, the per-serving column
+        matches the per-100 column, the pack is servings x serving size. Fixes kJ read as kcal and a missing
+        energy; returns notes and whether the numbers can be trusted without the user checking them.
+        Changes f in place."""
+        notes, ok = [], f.panel_fully_legible
+        if not f.panel_fully_legible:
+            notes.append("Part of the nutrition table was hard to read.")
+        if f.serving_size and f.servings_per_package:
+            pack = round(f.serving_size * f.servings_per_package)
+            if f.package_size is None or abs(f.package_size - pack) > 0.05 * pack:
+                f.package_size = pack
+        for basis in ("per_100", "per_serving"):
+            kcal = getattr(f, f"kcal_{basis}")
+            per100 = kcal if basis == "per_100" else (kcal * 100 / f.serving_size if kcal and f.serving_size else None)
+            if kcal is not None and per100 is not None and per100 > 900:  # > pure fat: it was kJ
+                kcal = round(kcal / 4.184)
+                setattr(f, f"kcal_{basis}", kcal)
+                notes.append(f"The energy looked like kJ: converted to {kcal:.0f} kcal.")
+            p, c, fat = (getattr(f, f"{m}_{basis}") for m in ("protein", "carbs", "fat"))
+            if None in (p, c, fat) or 4 * p + 4 * c + 9 * fat <= 0:
+                continue
+            atwater = 4 * p + 4 * c + 9 * fat
+            if kcal is None:
+                setattr(f, f"kcal_{basis}", round(atwater))
+                notes.append("The label shows no energy: worked out from protein, carbs and fat.")
+            elif abs(kcal / atwater - 1) > 0.25:
+                ok = False
+                notes.append(f"The numbers don't add up: {kcal:.0f} kcal, but protein, carbs and fat give "
+                             f"~{atwater:.0f} kcal.")
+        k100, kserv = f.kcal_per_100, f.kcal_per_serving
+        if k100 and kserv and f.serving_size and abs(kserv / (k100 * f.serving_size / 100) - 1) > 0.15:
+            ok = False
+            notes.append("The per-serving and per-100 columns don't match.")
+        return notes, ok
+
+    # packaged products are remembered by barcode and by name, so a second photo of the front is enough
+    @staticmethod
+    def _name_tokens(name: str) -> frozenset[str]:
+        return frozenset(re.findall(r"[a-z0-9]+", name.lower())) - _NAME_STOPWORDS
+
+    def _remember_facts(self, f: LabelFacts, barcode: str | None = None) -> None:
+        """Only labels that passed the checks, or that the user checked, are remembered."""
+        for code in {barcode, f.barcode} - {None, ""}:
+            self.memory.packaged[code] = f.model_dump()
+        tokens = self._name_tokens(f.product or "")
+        if tokens and f.product.lower() != "packaged food" and not f.product.lower().startswith("barcode "):
+            self.memory.packaged["name:" + " ".join(sorted(tokens))] = f.model_dump()
+
+    def _facts_by_name(self, name: str) -> LabelFacts | None:
+        want = self._name_tokens(name)
+        if not want:
+            return None
+        best, best_score = None, 0.0
+        for key, raw in self.memory.packaged.items():
+            if not key.startswith("name:"):
+                continue
+            have = frozenset(key[5:].split())
+            score = len(want & have) / len(want | have)
+            if score > best_score:
+                best, best_score = raw, score
+        return self._validate_facts(best) if best is not None and best_score >= 0.75 else None
+
+    @staticmethod
+    def _remembered_note(f: LabelFacts) -> str:
+        per = (f"{f.kcal_per_100:.0f} kcal per 100 {f.unit}" if f.kcal_per_100 is not None
+               else f"{f.kcal_per_serving:.0f} kcal per serving")
+        return f"Using the label you gave before for {f.product} ({per}). If this one is different, send its label."
+
+    @staticmethod
+    def _validate_facts(raw: dict) -> LabelFacts:
+        old = {"nutrition_table_visible": True, "panel_fully_legible": True, "barcode": None,
+               "servings_per_package": None}  # older saves lack these
+        return LabelFacts.model_validate(old | raw)
+
     def _facts_from_cache(self, barcode: str) -> LabelFacts | None:
         raw = self.memory.packaged.get(barcode)
-        return LabelFacts.model_validate(raw) if raw else None
+        return self._validate_facts(raw) if raw else None
 
     def _compute_label(self, it: ItemEstimate) -> None:
         f = it.label_facts
         amount = it.amount or 0
+        values = None
         if f.kcal_per_100 is not None:
             k = amount / 100
-            it.macros = Macros(kcal=f.kcal_per_100 * k, protein_g=(f.protein_per_100 or 0) * k,
-                               carbs_g=(f.carbs_per_100 or 0) * k, fat_g=(f.fat_per_100 or 0) * k)
+            values = (f.kcal_per_100, f.protein_per_100, f.carbs_per_100, f.fat_per_100)
         elif f.kcal_per_serving is not None:
             k = amount / f.serving_size if f.serving_size else 1
-            it.macros = Macros(kcal=f.kcal_per_serving * k, protein_g=(f.protein_per_serving or 0) * k,
-                               carbs_g=(f.carbs_per_serving or 0) * k, fat_g=(f.fat_per_serving or 0) * k)
+            values = (f.kcal_per_serving, f.protein_per_serving, f.carbs_per_serving, f.fat_per_serving)
         else:
-            it.notes.append("Could not read energy from the label - please type it.")
+            if "Could not read energy from the label - please type it." not in it.notes:
+                it.notes.append("Could not read energy from the label - please type it.")
+        if values is not None:
+            kcal, *grams = values
+            it.macros = Macros(kcal=kcal * k, **{m: (g or 0) * k for m, g in zip(MACRO_FIELDS, grams)})
+            it.macros_missing = [m for m, g in zip(MACRO_FIELDS, grams) if g is None]
+            if it.macros_missing:
+                note = ("The label doesn't list " + ", ".join(m[:-2] for m in it.macros_missing)
+                        + ": saved as unknown, not 0.")
+                if note not in it.notes:
+                    it.notes.append(note)
         it.macros = it.macros.rounded()
         it.kcal_low, it.kcal_high = _range(it.macros.kcal, it.cv)
 
@@ -341,6 +464,11 @@ class MealPipeline:
             a = answers.get(i, {})
             if it.source in ("label", "barcode"):
                 if it.label_facts is not None:
+                    if a.get("facts"):  # the user corrected the numbers read from the label
+                        it.label_facts = it.label_facts.model_copy(update=a["facts"])
+                        it.notes, it.label_check = [], False
+                        if remember:
+                            self._remember_facts(it.label_facts)
                     if a.get("amount") is not None:
                         it.amount = float(a["amount"])
                     self._compute_label(it)
@@ -352,6 +480,7 @@ class MealPipeline:
                     it.macros = Macros(kcal=float(a["kcal"]), protein_g=float(a.get("protein_g", 0)),
                                        carbs_g=float(a.get("carbs_g", 0)), fat_g=float(a.get("fat_g", 0)))
                     it.source, it.cv = "manual", 0.1
+                    it.macros_missing = [m for m in MACRO_FIELDS if not a.get(m)]
                     it.kcal_low, it.kcal_high = _range(it.macros.kcal, it.cv)
                 it.questions = []
                 continue
@@ -433,7 +562,7 @@ class MealPipeline:
                 db_id=it.db_id, recognised_as=it.recognised_as, portion=it.portion, quantity=it.quantity,
                 addons=it.addons,
                 macros=it.macros, kcal_low=it.kcal_low, kcal_high=it.kcal_high,
-                allergen_warnings=it.allergen_warnings,
+                allergen_warnings=it.allergen_warnings, macros_missing=it.macros_missing,
             ))
         return out
 
@@ -467,6 +596,9 @@ def lookup_open_food_facts(barcode: str, timeout: float = 6.0) -> LabelFacts | N
             return None
 
     def grams(s):
+        m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:g|ml)\b", str(s), re.I)  # '4 squares (25 g)' -> 25
+        if m:
+            return float(m.group(1).replace(",", "."))
         try:
             return float("".join(ch for ch in str(s).split()[0] if ch.isdigit() or ch == "."))
         except (ValueError, IndexError):
@@ -474,7 +606,8 @@ def lookup_open_food_facts(barcode: str, timeout: float = 6.0) -> LabelFacts | N
 
     unit = "ml" if "ml" in str(p.get("quantity", "")).lower() else "g"
     return LabelFacts(
-        product=p.get("product_name") or f"barcode {barcode}",
+        product=p.get("product_name") or f"barcode {barcode}", nutrition_table_visible=True,
+        panel_fully_legible=True, barcode=barcode, servings_per_package=None,
         kcal_per_100=float(kcal), protein_per_100=f("proteins_100g"), carbs_per_100=f("carbohydrates_100g"),
         fat_per_100=f("fat_100g"), serving_size=grams(p.get("serving_size")) if p.get("serving_size") else None,
         kcal_per_serving=None, protein_per_serving=None, carbs_per_serving=None, fat_per_serving=None,

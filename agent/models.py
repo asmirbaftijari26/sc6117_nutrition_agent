@@ -87,6 +87,7 @@ class FoodEntry(BaseModel):
     kcal_low: float = 0
     kcal_high: float = 0
     allergen_warnings: list[str] = Field(default_factory=list)
+    macros_missing: list[str] = Field(default_factory=list)  # e.g. ["fat_g"]: the label didn't list it (not 0 g)
 
 
 class SetLog(BaseModel):

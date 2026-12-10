@@ -6,7 +6,7 @@ from agent.models import Memory
 from agent.nutrition.estimator import MealPipeline
 from agent.nutrition.food_db import load_db
 from agent.nutrition.recognition import (
-    OfflineRecogniser, Recognition, RecognisedItem, parse_label_text,
+    LabelFacts, OfflineRecogniser, Recognition, RecognisedItem, parse_label_text,
 )
 
 db = load_db()
@@ -196,3 +196,124 @@ def test_packaged_without_known_dish_asks_for_label_unless_user_says_cooked():
     assert p.analyse(text="x").items[0].questions[0].key == "label"
     est = p.analyse(text="x", not_packaged=True)
     assert est.items == [] and "describe" in est.notes[-1]
+
+
+# --------------------------------------------------------------------------- packaged: front of pack, memory, checks
+BISCOFF_LABEL = ("Cadbury Dairy Milk with Biscoff | per 100g: energy 540 kcal, protein 6g, carbohydrate 67g, fat 30g"
+                 " | pack 170g")
+
+
+def facts(**kw) -> LabelFacts:
+    base = dict(product="Bar", nutrition_table_visible=True, panel_fully_legible=True, barcode=None,
+                kcal_per_100=None, protein_per_100=None, carbs_per_100=None, fat_per_100=None, serving_size=None,
+                servings_per_package=None, kcal_per_serving=None, protein_per_serving=None, carbs_per_serving=None,
+                fat_per_serving=None, package_size=None, unit="g")
+    return LabelFacts(**(base | kw))
+
+
+class FrontOfPackRecogniser(OfflineRecogniser):
+    """The model sees only the front of a chocolate bar: a product name and an energy badge, no panel."""
+
+    def read_label(self, text, image):
+        if text:
+            return parse_label_text(text)
+        return facts(product="Cadbury Dairy Milk Biscoff", nutrition_table_visible=False, panel_fully_legible=False,
+                     kcal_per_100=133, package_size=170)
+
+    def recognise(self, text, image):
+        return Recognition(is_packaged=True, packaged_name="Cadbury Dairy Milk Biscoff", barcode=None, items=[], notes="")
+
+
+def test_front_of_pack_asks_for_the_nutrition_table():
+    p = MealPipeline(FrontOfPackRecogniser(), barcode_lookup=lambda b: None)
+    est = p.analyse(label_image=b"front")
+    it = est.items[0]
+    assert it.label_facts is None and it.macros.kcal == 0 and it.questions[0].key == "label"
+    assert "front of the pack" in it.notes[0]
+    assert p.to_entries(p.finalize(est, {}), date(2027, 1, 1)) == []  # nothing logged from a badge
+
+
+def test_packaged_product_is_remembered_by_name():
+    mem = Memory()
+    p = MealPipeline(FrontOfPackRecogniser(), memory=mem, barcode_lookup=lambda b: None)
+    first = p.finalize(p.analyse(label_text=BISCOFF_LABEL), {0: {"amount": 170}})
+    assert first.total.kcal == pytest.approx(918)
+    # Next time: the front of the pack (label mode) or a meal photo is enough.
+    for est in (p.analyse(label_image=b"front"), p.analyse(image=b"photo")):
+        it = est.items[0]
+        assert it.label_facts is not None and it.amount == 170 and "label you gave before" in it.notes[0]
+        assert p.finalize(est, {}).total.kcal == pytest.approx(918)
+        assert it.macros.protein_g == pytest.approx(10.2) and it.macros_missing == []
+
+
+def test_label_energy_in_kj_is_converted_and_mismatch_is_flagged():
+    p = pipe()
+    it = p.analyse(label_text="Bar | per 100g: energy 2260 kcal, protein 6g, carbohydrate 67g, fat 30g").items[0]
+    assert it.label_facts.kcal_per_100 == pytest.approx(540) and "kJ" in it.notes[0]
+    it = pipe().analyse(label_text="Bar | per 100g: energy 300 kcal, protein 6g, carbohydrate 67g, fat 30g").items[0]
+    assert it.label_facts.kcal_per_100 == 300 and "don't add up" in it.notes[0] and it.label_check
+
+
+def test_macros_missing_from_the_label_are_unknown_not_zero():
+    p = pipe()
+    est = p.finalize(p.analyse(label_text="Juice | per 100ml: energy 45 kcal, protein 0.5g | pack 250ml"), {})
+    [e] = p.to_entries(est, date(2027, 1, 1))
+    assert e.macros.kcal == pytest.approx(112.5, abs=1) and e.macros_missing == ["carbs_g", "fat_g"]
+    assert any("saved as unknown" in n for n in est.items[0].notes)
+
+
+def test_old_cached_labels_without_the_panel_flag_still_load():
+    raw = parse_label_text("Bar | per serving: energy 120 kcal, protein 2g, carbohydrate 20g, fat 3.5g | serving 25g")
+    old = raw.model_dump(exclude={"nutrition_table_visible", "panel_fully_legible", "barcode", "servings_per_package"})
+    p = pipe(memory=Memory(packaged={"8888888888888": old}))
+    assert p.analyse(barcode="8888888888888").items[0].macros.kcal == 120
+
+
+class LabelReader(OfflineRecogniser):
+    """Returns a fixed reading of a label photo."""
+
+    def __init__(self, reading: LabelFacts):
+        super().__init__()
+        self.reading = reading
+
+    def read_label(self, text, image):
+        return self.reading.model_copy()
+
+
+# The real case: a sideways, half-folded table. The reader got only the barcode right.
+GOOD_BAR = facts(product="Dairy Milk Biscoff", barcode="9300617310822", kcal_per_100=526, protein_per_100=7.6,
+                 carbs_per_100=58, fat_per_100=29, serving_size=25, servings_per_package=6.8)
+
+
+def test_unreadable_table_falls_back_to_the_barcode():
+    unreadable = facts(product="Cadbury Dairy Milk Biscoff", nutrition_table_visible=False, panel_fully_legible=False,
+                       barcode="9300617310822")
+    p = MealPipeline(LabelReader(unreadable), barcode_lookup=lambda b: GOOD_BAR if b == "9300617310822" else None)
+    it = p.analyse(label_image=b"back").items[0]
+    assert it.source == "barcode" and "9300617310822" in it.notes[0] and not it.label_check
+    assert it.label_facts.package_size == 170  # 6.8 servings x 25 g
+    assert p.finalize(p.analyse(label_image=b"back"), {0: {"amount": 170}}).total.kcal == pytest.approx(894)
+
+
+def test_doubtful_reading_must_be_checked_and_is_only_remembered_once_corrected():
+    doubtful = facts(product="Cadbury Dairy Milk Biscoff", panel_fully_legible=False, kcal_per_100=132,
+                     protein_per_100=3, carbs_per_100=20, fat_per_100=6, serving_size=30, package_size=200)
+    mem = Memory()
+    p = MealPipeline(LabelReader(doubtful), memory=mem, barcode_lookup=lambda b: None)
+    est = p.analyse(label_image=b"back")
+    assert est.items[0].label_check and "hard to read" in est.items[0].notes[0]
+    assert mem.packaged == {}  # a doubtful reading is not remembered
+    fixed = {"kcal_per_100": 526, "protein_per_100": 7.6, "carbs_per_100": 58, "fat_per_100": 29,
+             "serving_size": 25, "package_size": 170}
+    final = p.finalize(est, {0: {"facts": fixed, "amount": 170}})
+    assert final.total.kcal == pytest.approx(894) and not final.items[0].label_check
+    # the corrected label wins over the next doubtful reading of the same product
+    again = p.analyse(label_image=b"back").items[0]
+    assert again.label_facts.kcal_per_100 == 526 and "label you gave before" in again.notes[0]
+
+
+def test_per_serving_and_per_100_columns_must_agree():
+    p = MealPipeline(LabelReader(facts(kcal_per_100=526, kcal_per_serving=40, serving_size=25)),
+                     barcode_lookup=lambda b: None)
+    it = p.analyse(label_image=b"x").items[0]
+    assert it.label_check and any("columns don't match" in n for n in it.notes)

@@ -292,6 +292,27 @@ def yes_no(text: str, default, key: str) -> bool:
     return st.radio(text, ["yes", "no"], index=0 if default in (True, "yes") else 1, horizontal=True, key=key) == "yes"
 
 
+def label_fields(i: int, f, check: bool) -> dict:
+    """The numbers read from the label, editable: returns only what the user changed."""
+    if check:
+        st.warning("Check these numbers against the pack before logging: part of the label was hard to read "
+                   "or the numbers don't add up.", icon="⚠️")
+    per100 = f.kcal_per_100 is not None or f.kcal_per_serving is None
+    basis = "per_100" if per100 else "per_serving"
+    st.caption(f"Read from the label, per {'100 ' + f.unit if per100 else 'serving'}. Correct anything that's wrong; "
+               "empty means the label doesn't list it.")
+    tag = abs(hash(f.model_dump_json())) % 10**8  # new reading -> fresh inputs
+    fields = [("kcal", f"kcal_{basis}"), ("Protein g", f"protein_{basis}"), ("Carbs g", f"carbs_{basis}"),
+              ("Fat g", f"fat_{basis}"), (f"Serving {f.unit}", "serving_size"), (f"Pack {f.unit}", "package_size")]
+    changed = {}
+    for col, (name, field) in zip(st.columns(len(fields)), fields):
+        old = getattr(f, field)
+        v = col.number_input(name, 0.0, 10000.0, value=None if old is None else float(old), key=f"lf{i}_{field}_{tag}")
+        if v != old and not (v is not None and old is not None and abs(v - old) < 1e-9):
+            changed[field] = v
+    return changed
+
+
 def confirm_item(i: int, it) -> dict:
     """The quick questions for one item of the draft ('Regular or large?', 'With egg?'), as the pipeline asks them."""
     a: dict = {}
@@ -300,6 +321,9 @@ def confirm_item(i: int, it) -> dict:
         for n in it.notes:
             st.caption(n)
         if it.source in ("label", "barcode"):
+            f = it.label_facts
+            if f is not None:
+                a["facts"] = label_fields(i, f, it.label_check)
             for q in it.questions:
                 if q.key == "amount":
                     a["amount"] = st.number_input(q.text, 0.0, 5000.0, float(q.default or 100), key=f"amt{i}")
@@ -393,7 +417,10 @@ def meal_dialog() -> None:
         if not est.items:
             st.warning("No dish recognised in the photo. Try *Describe it* above (e.g. 'chicken rice with egg').")
             return
-        st.markdown("**Draft estimate**: from the database, not guessed. Answer the quick questions, then log it.")
+        if all(it.source in ("label", "barcode") for it in est.items):
+            st.markdown("**Draft estimate**: from the nutrition label, not guessed. Check the numbers, then log it.")
+        else:
+            st.markdown("**Draft estimate**: from the database, not guessed. Answer the quick questions, then log it.")
         for it in est.items:
             for w_ in it.allergen_warnings:
                 st.error(w_)
@@ -497,8 +524,10 @@ def meal_entries(entries, meal: str) -> list:
 
 def entries_table(entries, with_meal: bool = True) -> pd.DataFrame:
     return pd.DataFrame([{**({"meal": e.meal} if with_meal else {}), "food": e.description, "kcal": e.macros.kcal,
-                          "range": f"{e.kcal_low:.0f}-{e.kcal_high:.0f}", "protein": e.macros.protein_g,
-                          "carbs": e.macros.carbs_g, "fat": e.macros.fat_g, "source": e.source} for e in entries])
+                          "range": f"{e.kcal_low:.0f}-{e.kcal_high:.0f}",
+                          **{k: None if f in e.macros_missing else getattr(e.macros, f)  # None = not known
+                             for k, f in (("protein", "protein_g"), ("carbs", "carbs_g"), ("fat", "fat_g"))},
+                          "source": e.source} for e in entries])
 
 
 def meal_info_dialog(meal: str) -> None:
@@ -698,11 +727,19 @@ with tab_day:
                         st.button("+ Log", key=f"more_{meal_name}", help=f"Log your {meal_name}",
                                   on_click=lambda m=meal_name: st.session_state.update(dialog="meal", m_meal=m))
                 if es:
-                    m = {k: sum(getattr(e.macros, f) for e in es) for k, f in
-                         (("Protein", "protein_g"), ("Carbs", "carbs_g"), ("Fat", "fat_g"))}
+                    fields = (("Protein", "protein_g"), ("Carbs", "carbs_g"), ("Fat", "fat_g"))
+                    m = {k: sum(getattr(e.macros, f) for e in es) for k, f in fields}
+                    missing = {k for k, f in fields if any(f in e.macros_missing for e in es)}
+
+                    def grams_html(k: str, v: float) -> str:
+                        # not on the label: '?' instead of a made-up 0 g; '12+ g' when only some items lack it
+                        if k not in missing:
+                            return f"<b>{v:.0f} g</b>"
+                        tip = f"Not known for some of this {meal_name}: the label didn't list it"
+                        return f"<b title='{tip}'>?</b>" if v < 0.5 else f"<b title='{tip}'>{v:.0f}+ g</b>"
                     st.markdown("<div class='el-macros'>" + " &nbsp; ".join(
-                        f"<span><i style='background:{MACRO_COLORS[k]}'></i>{k[0]} <b>{v:.0f} g</b></span>" for k, v in m.items())
-                        + "</div>", unsafe_allow_html=True)
+                        f"<span><i style='background:{MACRO_COLORS[k]}'></i>{k[0]} {grams_html(k, v)}</span>"
+                        for k, v in m.items()) + "</div>", unsafe_allow_html=True)
         if s.entries:
             st.caption(f"Uncertainty: the true intake is probably between {s.kcal_low:.0f} and {s.kcal_high:.0f} kcal.")
     for n in s.targets.notes:

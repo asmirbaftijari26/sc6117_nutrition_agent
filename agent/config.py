@@ -15,6 +15,9 @@ load_dotenv(ROOT / ".env")
 
 # Model used for vision recognition, label reading and the coach chat.
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+# Reading a nutrition-label photo: small, sideways or folded print needs a stronger model. gpt-4o-mini
+# filled unreadable rows with made-up numbers in testing; this is one call per label photo.
+OPENAI_LABEL_MODEL = os.getenv("OPENAI_LABEL_MODEL", "gpt-4o")
 _PLACEHOLDER_KEYS = {"", "your-key-here"}
 
 
