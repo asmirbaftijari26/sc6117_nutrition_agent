@@ -48,8 +48,6 @@ uv run python main.py        # chat with the coach in the terminal
 uv run pytest                # 112 tests, no API key or network needed
 ```
 
-The evaluation scripts are described under [Evaluation](#evaluation).
-
 ## Offline mode (no API key)
 
 The sidebar shows a notice when no key is found. These still work: logging meals as text, packaged food from typed label values, training plans and progression, rule-based meal plans and all dashboards.
