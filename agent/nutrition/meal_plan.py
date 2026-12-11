@@ -37,7 +37,6 @@ DIET_EXCLUDES = {
 }
 PANTRY = {"white_rice", "brown_rice", "rolled_oats", "cooking_oil", "peanut_butter", "almonds",
           "red_lentils", "bee_hoon", "egg_noodles"}
-SLOTS = ["breakfast", "lunch", "dinner", "snack"]
 SCALES = [0.75, 1.0, 1.25, 1.5]
 SNACK_SCALES = [0.0, 1.0, 1.5, 2.0]
 

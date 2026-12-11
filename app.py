@@ -455,13 +455,29 @@ def training_prescriptions() -> tuple[list[str], dict]:
     for s_ in sessions:
         for p_ in s_.exercises:
             rx.setdefault(p_.exercise, p_)
-    if not rx:
-        for e in load_exercises():
-            rx[e.name] = Prescription(exercise=e.name, pattern=e.pattern, equipment=list(e.equipment), sets=3,
-                                      rep_min=20 if e.name in TIMED else 8, rep_max=45 if e.name in TIMED else 12,
-                                      rpe=7, increment_kg=e.increment_kg, unit="s" if e.name in TIMED else "reps")
+    in_plan = list(rx)
+    # Every library exercise can be logged too (extra push-ups etc.); they come after the plan's.
+    for e in load_exercises():
+        rx.setdefault(e.name, Prescription(
+            exercise=e.name, pattern=e.pattern, equipment=list(e.equipment), sets=3,
+            rep_min=20 if e.name in TIMED else 8, rep_max=45 if e.name in TIMED else 12,
+            rpe=7, increment_kg=e.increment_kg, unit="s" if e.name in TIMED else "reps"))
     first = [p_.exercise for p_ in n["session"].exercises] if n["session"] else []
-    return first + sorted(set(rx) - set(first)), rx | {"_next": n}
+    rest_plan = sorted(set(in_plan) - set(first))
+    extra = sorted(set(rx) - set(in_plan))
+    return first + rest_plan + extra, rx | {"_next": n, "_in_plan": set(in_plan)}
+
+
+def sets_text(name: str, v: list) -> str:
+    """Identical sets in a row become one group: 6 × 8, or 2 × 8 @ 40 kg, 1 × 6 @ 45 kg."""
+    groups: list[list] = []
+    for x in v:
+        if groups and groups[-1][1:] == [x.reps, x.weight_kg]:
+            groups[-1][0] += 1
+        else:
+            groups.append([1, x.reps, x.weight_kg])
+    unit = " s" if name in TIMED else ""
+    return ", ".join(f"{n} × {r}{unit}" + (f" @ {w:g} kg" if w else "") for n, r, w in groups)
 
 
 MACRO_COLORS = {"Protein": "#257de0", "Carbs": "#f47230", "Fat": "#00b894", "Not broken down": "#5f5f5f"}
@@ -587,6 +603,14 @@ def session_dialog(week_index: int, day: str) -> None:
                     + f" · {len(sess.exercises)} exercises · {sess.total_sets} sets · about "
                     f"{store.profile.session_minutes} min")
         st.dataframe(session_rows(sess, wk_.deload, log_, gap_), hide_index=True, width="stretch")
+        planned = {p.exercise.lower() for p in sess.exercises}
+        extra: dict = {}
+        for x in log_:
+            if x.day == when and x.exercise.lower() not in planned:
+                extra.setdefault(x.exercise, []).append(x)
+        if extra:
+            st.markdown("**Also done:** " + " &nbsp;·&nbsp; ".join(
+                f"{name} {sets_text(name, v)}" for name, v in extra.items()))
         st.caption("RPE 7 = you could do about 3 more reps; RPE 8 = about 2 more. Weights come from your log "
                    "(progressive overload), not from the AI.")
         if not done and when <= today:
@@ -601,42 +625,67 @@ def training_dialog() -> None:
     log = store.state.training_log
     names, rx = training_prescriptions()
     n = rx.pop("_next")
+    in_plan = rx.pop("_in_plan")
     if n["session"]:
-        st.caption(f"Next planned: **{n['session'].name}** ({n['date']:%a %d %b}); its exercises are listed first.")
+        st.caption(f"Next planned: **{n['session'].name}** ({n['date']:%a %d %b}); its exercises are listed first, "
+                   "then the rest of your plan, then every other exercise (marked *extra*).")
     elif store.state.plan is None:
         st.caption("No training plan yet, so every exercise is listed. Create a plan in the Training tab to get "
                    "suggested weights.")
     gap, _ = gap_factor(log, today)
     c = st.columns([3, 2])
-    ex = c[0].selectbox("Exercise", names, key="t_ex")
+    ex = c[0].selectbox("Exercise", names, key="t_ex",
+                        format_func=lambda x: x if not in_plan or x in in_plan else f"{x} · extra")
     day = c[1].date_input("Date", today, max_value=today, key="t_day")
     p = rx[ex]
     r = recommend(p, log, gap)
+    weighted = p.increment_kg > 0
+    default_wt = float(r.next_weight_kg or 0.0)
+    default_reps = p.rep_max if p.unit == "s" else p.rep_min
     c = st.columns(4)
     n_sets = c[0].number_input("Sets", 1, 10, p.sets, key=f"t_sets_{ex}")
-    wt = c[1].number_input("Weight (kg)", 0.0, 500.0, float(r.next_weight_kg or 0.0), step=0.5, key=f"t_wt_{ex}",
-                           help="0 for bodyweight exercises.")
+    wt = c[1].number_input("Weight (kg)", 0.0, 500.0, default_wt, step=0.5, key=f"t_wt_{ex}",
+                           help="The weight you used (per dumbbell for dumbbell exercises)." if weighted
+                           else "0 for bodyweight; add a weight only if you wore a vest or held one.")
     reps = c[2].number_input("Seconds per set" if p.unit == "s" else "Reps per set", 1, 300 if p.unit == "s" else 50,
-                             p.rep_max if p.unit == "s" else p.rep_min, key=f"t_reps_{ex}")
+                             default_reps, key=f"t_reps_{ex}")
     rpe_in = c[3].number_input("RPE (optional)", 0.0, 10.0, 0.0, step=0.5, key=f"t_rpe_{ex}")
     note = st.text_input("Note: any pain? Tell us here and the load won't go up", key=f"t_note_{ex}")
     st.caption(r.reason)
+    # what is on screen now; used to tell whether it was saved before "Done"
+    sig = (ex, day, int(n_sets), float(wt), int(reps), float(rpe_in), note)
+    edited = (int(n_sets), float(wt), int(reps), float(rpe_in), note) != (p.sets, default_wt, default_reps, 0.0, "")
     c = st.columns([1, 1, 3])
     if c[0].button("Log sets", type="primary", key="t_log"):
-        store.add_sets([SetLog(day=day, exercise=ex, weight_kg=wt, reps=int(reps), rpe=rpe_in or None, note=note)
-                        for _ in range(int(n_sets))])
-        st.session_state.setdefault("t_done", []).append(
-            f"{int(n_sets)} × {int(reps)}{' s' if p.unit == 's' else ''} {ex}" + (f" at {wt:g} kg" if wt else ""))
-        check = screen(note)
-        if check.flags:
-            flash("error", check.message)
+        if weighted and wt <= 0:
+            st.error(f"{ex} uses weights: enter the weight you lifted. With 0 kg the app can't tell when to "
+                     "increase it.")
+        else:
+            store.add_sets([SetLog(day=day, exercise=ex, weight_kg=wt, reps=int(reps), rpe=rpe_in or None, note=note)
+                            for _ in range(int(n_sets))])
+            st.session_state.setdefault("t_done", []).append(
+                f"{int(n_sets)} × {int(reps)}{' s' if p.unit == 's' else ''} {ex}" + (f" at {wt:g} kg" if wt else ""))
+            st.session_state["t_last_sig"] = sig
+            st.session_state.pop("t_warned", None)
+            check = screen(note)
+            if check.flags:
+                flash("error", check.message)
     if st.session_state.get("t_done"):
         st.success("Logged: " + "; ".join(st.session_state["t_done"]) + ". Pick the next exercise, or finish.")
     if c[1].button("Done", key="t_finish"):
-        done = st.session_state.pop("t_done", [])
-        if done:
-            flash("success", f"Training logged for {day:%a %d %b}: " + "; ".join(done))
-        st.rerun()
+        unsaved = sig != st.session_state.get("t_last_sig") and (edited or not st.session_state.get("t_done"))
+        if unsaved and st.session_state.get("t_warned") != sig:
+            st.session_state["t_warned"] = sig  # warn once; a second "Done" closes anyway
+        else:
+            done = st.session_state.pop("t_done", [])
+            for k in ("t_last_sig", "t_warned"):
+                st.session_state.pop(k, None)
+            if done:
+                flash("success", f"Training logged for {day:%a %d %b}: " + "; ".join(done))
+            st.rerun()
+    if st.session_state.get("t_warned") == sig:
+        st.warning(f"{int(n_sets)} × {int(reps)} {ex} is not saved yet. Press **Log sets** to save it, "
+                   "or **Done** again to close without saving.")
 
 
 st.markdown(PLUS_CSS, unsafe_allow_html=True)
@@ -749,18 +798,6 @@ with tab_day:
         by_ex: dict = {}
         for x in todays_sets:
             by_ex.setdefault(x.exercise, []).append(x)
-
-        def sets_text(name: str, v: list) -> str:
-            # identical sets in a row become one group: 6 x 8, or 2 x 8 @ 40 kg, 1 x 6 @ 45 kg
-            groups: list[list] = []
-            for x in v:
-                if groups and groups[-1][1:] == [x.reps, x.weight_kg]:
-                    groups[-1][0] += 1
-                else:
-                    groups.append([1, x.reps, x.weight_kg])
-            unit = " s" if name in TIMED else ""
-            return ", ".join(f"{n} × {r}{unit}" + (f" @ {w:g} kg" if w else "") for n, r, w in groups)
-
         st.markdown("**Training today:** " + " &nbsp;·&nbsp; ".join(
             f"{name} {sets_text(name, v)}" for name, v in by_ex.items()))
     if s.entries:
@@ -929,8 +966,11 @@ with tab_train:
                 head = f"<div class='el-date'><b>{d:%a}</b> {d:%d %b}{' <span class=\"el-badge el-now\">today</span>' if d == today else ''}</div>"
                 with st.container(key=f"tday_{i}"):
                     if s is None:
+                        extra_ = sorted({x.exercise for x in log if x.day == d})
+                        trained = ("<span class='el-badge el-done'>Extra training</span>"
+                                   f"<div class='el-meta'>{esc(', '.join(extra_))}</div>") if extra_ else ""
                         st.markdown(f"<div class='el-day el-rest{' el-today' if d == today else ''}'>{head}"
-                                    "<div class='el-meta'>Rest day</div></div>", unsafe_allow_html=True)
+                                    f"<div class='el-meta'>Rest day</div>{trained}</div>", unsafe_allow_html=True)
                         continue
                     kind = "Legs" if "legs" in s.focus else "Full body" if "full_body" in s.focus else "Upper"
                     status = ("<span class='el-badge el-done'>Done</span>" if d in logged_days else

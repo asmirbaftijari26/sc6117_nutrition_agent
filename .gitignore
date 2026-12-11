@@ -6,3 +6,4 @@ data/users/
 eval/results/
 .pytest_cache/
 data/hpb_cache/
+.claude/

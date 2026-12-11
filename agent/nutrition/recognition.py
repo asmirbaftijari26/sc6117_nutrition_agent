@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
-from .food_db import PORTION_FACTORS, FoodDB, load_db
+from .food_db import FoodDB, load_db
 
 Portion = Literal["small", "regular", "large", "extra_large"]
 
@@ -315,7 +315,3 @@ def parse_label_text(text: str) -> LabelFacts:
         package_size=package,
         unit=unit,  # type: ignore[arg-type]
     )
-
-
-def portion_options() -> list[str]:
-    return list(PORTION_FACTORS)
