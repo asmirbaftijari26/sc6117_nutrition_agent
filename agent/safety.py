@@ -1,8 +1,7 @@
-"""Safety screening: no medical or injury advice.
+"""Keyword safety screen, run before the LLM sees a message.
 
-Runs *before* the LLM sees a message. Health conditions, pregnancy, pain or
-injury, eating-disorder signals and minors are referred to a professional.
-Emergency symptoms get an emergency message first.
+Pain, health conditions, pregnancy, eating disorder signs and under-18s get
+referred to a professional. Emergencies get the 995 message.
 """
 
 from __future__ import annotations
@@ -56,7 +55,7 @@ class SafetyResult:
 
     @property
     def blocked(self) -> bool:
-        """Emergencies and eating-disorder signals stop the normal flow entirely."""
+        """True for emergencies and eating disorder signs."""
         return any(f in ("emergency", "eating_disorder") for f in self.flags)
 
 

@@ -1,33 +1,13 @@
-"""AI-proposed meal plans, checked and corrected by code.
+"""Meal plans proposed by the LLM, with all numbers computed by our code.
 
-The model is good at the creative part: varied, realistic Singapore meals that
-fit a person's tastes. It is bad at the parts this project is judged on:
-calorie maths, budget arithmetic and never missing an allergen. So the work is
-split:
+Foods the user can't eat are removed from the menu before the model sees it,
+and the response schema only accepts ids from that menu. Calories and cost come
+from our CSVs, portions are tuned to the targets, and check_meal_plan() checks
+the result. If it fails, the model gets the problems back and tries again. If
+it keeps failing we arrange the AI's meals ourselves, or use the rule-based
+planner as a last resort.
 
-1. **Filter.** Foods the user can't eat (allergies, diet, dislikes) are removed
-   from the menu *before* the model sees it. The response schema only accepts
-   ids from that filtered menu, so an excluded food can't appear at all.
-2. **Propose.** The model writes the week: home meals as grocery ids + grams,
-   hawker meals as dish ids + quantities. Any numbers it might believe are
-   ignored.
-3. **Calculate.** Calories, protein and cost come from `groceries.csv` and the
-   HPB-synced `food_db.csv`, exactly as in the rule-based planner.
-4. **Tune.** Portions of home meals are scaled (0.75x to 1.5x) to bring each day
-   closer to its targets; the budget repair from `meal_plan.py` trims portions
-   if the week is over budget.
-5. **Check and revise.** `check_meal_plan` runs on the result. If it fails, the
-   model gets the specific problems and returns a corrected week (a few rounds).
-6. **Re-arrange.** If the AI's week still fails (usually the budget: models are
-   poor at pack-by-pack cost arithmetic), the rule-based optimiser builds the
-   week from the AI's own meals instead of the built-in recipes.
-7. **Fall back.** If even that fails the hard checks, the rule-based planner is
-   used with the built-in recipes, so the user always gets a valid plan.
-
-`ai_only_meal_plan` is the evaluation baseline: the same menu (unfiltered, with
-allergen tags), but the model's plan is taken as-is, with no filtering, tuning,
-checking or revision. Its own stated calories and cost are kept so they can be
-compared with the real values.
+ai_only_meal_plan() is the evaluation baseline: the model's plan taken as-is.
 """
 
 from __future__ import annotations
@@ -48,15 +28,15 @@ from .meal_plan import (
 )
 
 HARD = {"critical", "high"}
-MAX_GRAMS = 1000  # per ingredient per meal; anything above is clamped
+MAX_GRAMS = 1000  # per ingredient per meal
 MAX_QTY = 6  # per hawker item per meal
-SOFT_OK = 1  # accept an AI plan with at most this many soft misses (days off target)
+SOFT_OK = 1  # days off target we still accept
 
 SYSTEM = ("You are a meal planner for people in Singapore. You plan realistic, varied home cooking and "
           "hawker meals, and you reply only in the requested JSON format.")
 
 
-# --------------------------------------------------------------------------- menu
+# --- menu ---
 @dataclass
 class Menu:
     groceries: dict  # id -> Grocery
@@ -71,7 +51,7 @@ def _excluded(text: str, allergens: set[str], contains: set[str], profile: Profi
 
 
 def build_menu(profile: Profile | None) -> Menu:
-    """All groceries and hawker dishes; without the ones `profile` can't eat (None = keep everything)."""
+    """Groceries and hawker dishes, minus what the profile can't eat."""
     groceries, dishes = load_groceries(), {d.id: d for d in load_db().dishes.values() if d.price_sgd > 0}
     if profile is None:
         return Menu(dict(groceries), dishes)
@@ -101,9 +81,9 @@ def menu_text(menu: Menu, with_allergens: bool = False) -> str:
     return "\n".join(lines)
 
 
-# --------------------------------------------------------------------------- response schema
+# --- response schema ---
 def week_schema(menu: Menu, with_claims: bool = False) -> type[BaseModel]:
-    """Response schema whose ids can only be foods on `menu` (enforced by structured outputs)."""
+    """Response schema that only allows ids from the menu."""
     if not menu.groceries or not menu.dishes:
         raise ValueError("Your allergies/diet exclude every grocery or every hawker dish - "
                          "please review them or speak to a dietitian.")
@@ -113,7 +93,7 @@ def week_schema(menu: Menu, with_claims: bool = False) -> type[BaseModel]:
     HawkerItem = create_model("HawkerItem", dish_id=(D, ...), quantity=(int, ...))
     Meal = create_model("Meal", name=(str, ...), kind=(Literal["home", "hawker"], ...),
                         ingredients=(list[Ingredient], ...), hawker_items=(list[HawkerItem], ...))
-    # Every day and every main meal is a required field, so the model can't hand back a short week.
+    # all days and meals are required so the model can't return a short week
     day = {"breakfast": (Meal, ...), "lunch": (Meal, ...), "dinner": (Meal, ...), "snacks": (list[Meal], ...)}
     if with_claims:
         day |= {"stated_kcal": (int, ...), "stated_protein_g": (int, ...)}
@@ -124,7 +104,7 @@ def week_schema(menu: Menu, with_claims: bool = False) -> type[BaseModel]:
     return create_model("WeekPlan", **week)
 
 
-# --------------------------------------------------------------------------- prompt
+# --- prompt ---
 def _targets(profile: Profile, start: date, plan: TrainingPlan | None) -> list[DayTargets]:
     return [targets_for(profile, start + timedelta(days=i), plan) for i in range(7)]
 
@@ -168,20 +148,20 @@ MENU
 """
 
 
-# --------------------------------------------------------------------------- proposal -> plan
+# --- proposal to plan ---
 @dataclass
 class Assembled:
-    days: list[list[tuple[str, Candidate]]]  # per day: (slot, candidate at the model's portions)
-    issues: list[str] = field(default_factory=list)  # structural problems to send back to the model
+    days: list[list[tuple[str, Candidate]]]  # per day: (slot, candidate)
+    issues: list[str] = field(default_factory=list)  # problems to send back to the model
 
 
 def proposal_days(proposal: BaseModel, targets: list[DayTargets]) -> list[tuple[str, BaseModel]]:
-    """(weekday, day) in the order of `targets` (the week may start on any weekday)."""
+    """(weekday, day) pairs in the order of targets."""
     return [(wd, getattr(proposal, wd)) for wd in (WEEKDAYS[t.day.weekday()] for t in targets)]
 
 
 def assemble(proposal: BaseModel, menu: Menu, targets: list[DayTargets], prefix: str = "ai") -> Assembled:
-    """Turn the model's ids and amounts into candidates, with numbers from our data only."""
+    """Turn the model's ids and amounts into candidates using our own nutrition data."""
     db = load_db()
     out = Assembled(days=[])
     for i, (wd, day) in enumerate(proposal_days(proposal, targets)):
@@ -229,12 +209,11 @@ def _day(d: date, t: DayTargets, combo: list[tuple[str, Candidate, float]]) -> D
 
 
 def _tune(meals: list[tuple[str, Candidate]], t: DayTargets, day_budget: float) -> list[tuple[str, Candidate, float]]:
-    """Pick a portion scale for each home meal (hawker dishes stay as ordered) to bring the day
-    closer to its targets, preferring the model's own portions when the gain is small."""
+    """Scale home meal portions to get the day closer to its targets. Hawker dishes stay as ordered."""
     if not meals:
         return []
     home = [c.kind == "home" for _, c in meals]
-    tunable = [x and sum(home[: i + 1]) <= 6 for i, x in enumerate(home)]  # cap the grid size
+    tunable = [x and sum(home[: i + 1]) <= 6 for i, x in enumerate(home)]  # keep the search small
     axes = [np.array(SCALES if x else [1.0]) for x in tunable]
     grids = np.meshgrid(*axes, indexing="ij")
     kcal = sum(g * c.macros.kcal for g, (_, c) in zip(grids, meals))
@@ -248,7 +227,7 @@ def _tune(meals: list[tuple[str, Candidate]], t: DayTargets, day_budget: float) 
 
 def finish(asm: Assembled, profile: Profile, start: date,
            targets: list[DayTargets]) -> tuple[MealPlan, MealPlan, MealPlan]:
-    """(as proposed, after portion tuning, after tuning + budget repair)."""
+    """Returns the plan as proposed, after tuning, and after budget repair."""
     budget = profile.weekly_food_budget_sgd
     raw_days, tuned_days, cands = [], [], {}
     for i, t in enumerate(targets):
@@ -265,10 +244,7 @@ def finish(asm: Assembled, profile: Profile, start: date,
 
 
 def feedback(asm: Assembled, raw: MealPlan, tuned: MealPlan, final: MealPlan, profile: Profile) -> list[str]:
-    """Specific, numeric problems for the model to fix (all numbers from our data).
-
-    `tuned` is the plan at the portions that best fit the targets, before any budget trimming: its cost is
-    what the meal choices really need, and its target misses are ones portions alone can't fix."""
+    """Concrete problems for the model to fix, based on the tuned plan (before budget trimming)."""
     issues = list(asm.issues)
     budget = tuned.budget_sgd
     if tuned.week_cost_sgd > budget:
@@ -306,10 +282,10 @@ def _rank(mp: MealPlan, profile: Profile) -> tuple[int, int]:
     return (sum(x["severity"] in HARD for x in v), sum(x["severity"] == "low" for x in v))
 
 
-# --------------------------------------------------------------------------- public API
+# --- public API ---
 def _arrange(asms: list[Assembled], profile: Profile, start: date, plan: TrainingPlan | None,
              seed: int) -> MealPlan | None:
-    """Let the rule-based optimiser build the week from the AI's meals (all rounds, deduplicated)."""
+    """Build the week with the rule-based optimiser, using the AI's meals."""
     to_pool = {"breakfast": "breakfast", "lunch": "main", "dinner": "main", "snack": "snack"}
     pool, seen = [], set()
     for asm in asms:
@@ -320,7 +296,7 @@ def _arrange(asms: list[Assembled], profile: Profile, start: date, plan: Trainin
                     seen.add(key)
                     pool.append(Candidate(c.id, c.name, c.kind, to_pool[slot], c.macros, c.cost, c.allergens,
                                           c.contains, c.ingredients))
-    # The optimiser needs at least one breakfast, home main and snack; borrow built-in ones if the AI gave none.
+    # the optimiser needs a breakfast, a home main and a snack, so borrow built-in ones if missing
     for need, kind in (("breakfast", "home"), ("main", "home"), ("snack", "home")):
         if not any(c.slot == need and c.kind == kind for c in pool):
             pool += [c for c in load_candidates() if c.slot == need and c.kind == kind and allowed(c, profile)]
@@ -332,21 +308,20 @@ def _arrange(asms: list[Assembled], profile: Profile, start: date, plan: Trainin
 
 def ai_meal_plan(profile: Profile, start: date, plan: TrainingPlan | None, llm, seed: int = 0,
                  max_revisions: int = 1, log=None) -> MealPlan:
-    """AI proposes, code calculates and checks, AI revises; then code re-arranges the AI's meals;
-    the rule-based planner is the last safety net."""
+    """AI meal plan with checks and revisions, falling back to the rule-based planner."""
     targets = _targets(profile, start, plan)
     try:
         menu = build_menu(profile)
         schema = week_schema(menu)
     except ValueError:
-        return generate_meal_plan(profile, start, plan, seed=seed)  # raises the same referral message
+        return generate_meal_plan(profile, start, plan, seed=seed)
     base = build_prompt(profile, targets, menu)
     best: tuple[tuple[int, int], MealPlan, int] | None = None
     prompt, error, asms = base, None, []
     for rnd in range(max_revisions + 1):
         try:
             proposal = llm.structured(SYSTEM, prompt, schema)
-        except Exception as e:  # network, refusal, schema... -> use what we have, or fall back
+        except Exception as e:  # API or schema error: fall back
             error = str(e)
             break
         asm = assemble(proposal, menu, targets, prefix=f"ai{rnd}")
@@ -410,8 +385,9 @@ class Claims(BaseModel):
 
 
 def ai_only_meal_plan(profile: Profile, start: date, plan: TrainingPlan | None, llm) -> tuple[MealPlan, Claims]:
-    """Evaluation baseline: the model's plan as written (full menu with allergen tags; no filtering,
-    portion tuning, checking or revision). Returns the real plan and the model's own stated numbers."""
+    """Baseline for the evaluation: the model's plan without filtering, tuning or checks.
+
+    Also returns the calories and cost the model claimed, to compare with the real ones."""
     targets = _targets(profile, start, plan)
     menu = build_menu(None)
     proposal = llm.structured(SYSTEM, build_prompt(profile, targets, menu, baseline=True),
@@ -427,5 +403,5 @@ def ai_only_meal_plan(profile: Profile, start: date, plan: TrainingPlan | None, 
 
 
 def variety(mp: MealPlan) -> int:
-    """Distinct breakfasts, lunches and dinners in the week (out of 21)."""
+    """Number of different meals in the week (max 21)."""
     return len({m.name.lower().strip() for d in mp.days for m in d.meals if m.slot != "snack"})

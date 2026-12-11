@@ -1,11 +1,7 @@
-"""Rule-based gym plan generator.
+"""Rule-based gym plan generator (no LLM, so the plan can always be checked).
 
-Deterministic on purpose: the LLM explains and adapts plans in conversation,
-but the plan itself comes from rules that are checked (constraints.py), so it
-can't invent equipment, skip rest days or jump the load.
-
-Structure: blocks of 4 weeks - 3 progressive weeks (RPE and load creep up by
-2.5 %/week, volume constant) then a deload week (~60 % of sets, 90 % load).
+4-week blocks: 3 weeks where load goes up 2.5 % a week, then a deload week
+with about 60 % of the sets at 90 % load.
 """
 
 from __future__ import annotations
@@ -18,7 +14,7 @@ from .exercises import LEVELS, Exercise, load_exercises
 
 MAX_TRAINING_DAYS = 6  # always keep at least one full rest day
 
-# (pattern, role) - role is main | accessory | isolation
+# (pattern, role)
 TEMPLATES: dict[str, tuple[str, list[str], list[tuple[str, str]]]] = {
     "FB_A": ("Full body A", ["full_body"], [("squat", "main"), ("h_push", "main"), ("h_pull", "main"),
                                             ("hinge", "accessory"), ("lateral_raise", "isolation"), ("core", "isolation")]),
@@ -50,7 +46,7 @@ SPLITS = {
 }
 
 TIMED = {"Plank"}  # held for time, not counted in reps
-# Extra slots used when equipment/level leave a session with fewer than MIN_EXERCISES (e.g. bodyweight only).
+# extra slots if a session ends up too short, e.g. bodyweight only
 TOP_UP = {"upper": [("core", "isolation"), ("triceps", "isolation"), ("biceps", "isolation"), ("rear_delt", "isolation")],
           "legs": [("core", "isolation"), ("lunge", "accessory"), ("calves", "isolation")],
           "full_body": [("core", "isolation"), ("lunge", "accessory"), ("triceps", "isolation")]}
@@ -91,8 +87,7 @@ def pick_days(available: list[str], n: int) -> list[str]:
 
 
 def _avoid_back_to_back_legs(days: list[str], default: list[str]) -> list[str]:
-    """Full-body sessions on consecutive days would train legs two days running.
-    Swap in an upper/lower pair where days touch, keeping as much full-body work as possible."""
+    """Avoid full-body sessions on back-to-back days by using an upper/lower pair there."""
     idx = [WEEKDAYS.index(d) for d in days]
     leggy = {"FB_A", "FB_B", "LOWER_A"}
 
@@ -120,7 +115,7 @@ def _choose(pattern: str, role: str, equipment: set[str], level: str, goal: str,
             loaded = e.loaded
             free_weight = any(x in e.equipment for x in ("barbell", "dumbbell", "kettlebell"))
             return (
-                loaded if role != "isolation" else 0,          # prefer progressable loads for compounds
+                loaded if role != "isolation" else 0,  # prefer loaded compounds
                 (goal == "strength" and "barbell" in e.equipment),
                 LEVELS[e.level] if role == "main" else -LEVELS[e.level],
                 free_weight,
@@ -159,7 +154,7 @@ def build_session(key: str, day: str, profile: Profile, variant_avoid: set[str])
             break
         e = _choose(pattern, role, equipment, profile.level, profile.training_goal, used | variant_avoid)
         repeat = _choose(pattern, role, equipment, profile.level, profile.training_goal, used)
-        # Variety between sessions is nice, but not at the cost of a progressable (loaded) lift.
+        # variety is nice, but a loaded lift matters more
         if e is None or (role != "isolation" and repeat is not None and repeat.loaded and not e.loaded):
             e = repeat
         if e is None:
@@ -196,7 +191,7 @@ def generate_plan(profile: Profile, start: date | None = None, n_weeks: int = 8)
     base: list[Session] = []
     seen_by_key: dict[str, set[str]] = {}
     for day, key in zip(days, keys):
-        # Repeated templates (A/B/A) keep the same exercises so progress is trackable.
+        # A/B/A templates keep the same exercises so progress can be tracked
         if key in seen_by_key:
             prev = next(s for s in base if s.name == TEMPLATES[key][0])
             base.append(prev.model_copy(update={"day": day}, deep=True))

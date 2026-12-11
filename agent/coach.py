@@ -1,8 +1,7 @@
-"""The conversational coach: an LLM tool-calling loop over the deterministic tools.
+"""Chat coach: the LLM picks which tool to call, the tools do the maths.
 
-The LLM decides *what* to do and explains results. Every number (calories,
-macros, targets, sets, weights) comes from a tool, never from the LLM itself.
-Safety screening runs before the LLM sees the message.
+All numbers come from the tools, not the model. Messages go through the safety
+screen before the model sees them.
 """
 
 from __future__ import annotations
@@ -123,7 +122,7 @@ class Coach:
         self.handlers: dict[str, Callable[..., Any]] = {
             t["function"]["name"]: getattr(self, "t_" + t["function"]["name"]) for t in TOOLS}
 
-    # ------------------------------------------------------------------ chat loop
+    # --- chat loop ---
     def reply(self, text: str, max_steps: int = 8) -> str:
         check = screen(text, self.store.profile.age)
         if check.blocked:
@@ -158,13 +157,13 @@ class Coach:
             if handler is None:
                 return dump({"error": f"unknown tool {name}"})
             return dump(handler(**args))
-        except Exception as e:  # tool errors go back to the model, not up the stack
+        except Exception as e:  # let the model see the error
             return dump({"error": f"{type(e).__name__}: {e}"})
 
     def _d(self, s: str | None) -> date:
         return date.fromisoformat(s) if s else self.today()
 
-    # ------------------------------------------------------------------ nutrition tools
+    # --- nutrition tools ---
     def t_estimate_meal(self, description: str) -> dict:
         self.pipeline.allergies = set(self.store.profile.allergies)
         self.pending = self.pipeline.analyse(text=description)
@@ -180,7 +179,7 @@ class Coach:
             return {"error": "No pending meal - call estimate_meal first."}
         est = self.pipeline.finalize(self.pending, {i: a for i, a in enumerate(answers or [])})
         entries = self.pipeline.to_entries(est, self._d(date), meal)
-        skipped = [it.label for it in est.items if it.source == "unknown"]  # no calories given: not logged
+        skipped = [it.label for it in est.items if it.source == "unknown"]
         for e in entries:
             self.store.add_food(e)
         self.store.save()
@@ -270,7 +269,7 @@ class Coach:
         self.store.save()
         return {"profile": self.store.state.profile}
 
-    # ------------------------------------------------------------------ training tools
+    # --- training tools ---
     def t_create_training_plan(self, weeks: int = 8) -> dict:
         plan = generate_plan(self.store.profile, self.today(), n_weeks=max(1, min(int(weeks), 16)))
         violations = check_training_plan(plan, self.store.profile)
@@ -331,7 +330,7 @@ class Coach:
                          for d in mp.days],
                 "groceries": [f"{g.name}: {g.packs} x {g.pack_desc} (S${g.cost_sgd:.2f})" for g in mp.groceries]}
 
-    # ------------------------------------------------------------------ offline fallback
+    # --- offline fallback ---
     def _offline_reply(self, text: str, safety_msg: str | None) -> str:
         low = text.lower().strip()
         parts = [safety_msg] if safety_msg else []

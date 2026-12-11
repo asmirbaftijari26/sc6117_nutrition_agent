@@ -1,4 +1,4 @@
-"""Per-user JSON store: profile, logs, plan and memory of corrections."""
+"""Saves each user's profile, logs, plan and memory as JSON."""
 
 from __future__ import annotations
 
@@ -34,14 +34,14 @@ class UserStore:
         else:
             self.state = UserState(user_id=user_id)
 
-    # -- persistence ------------------------------------------------------
+    # persistence
     def save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(self.state.model_dump_json(indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
-    # -- convenience ------------------------------------------------------
+    # convenience
     @property
     def profile(self) -> Profile:
         return self.state.profile
@@ -74,7 +74,7 @@ def new_id() -> str:
 
 
 def dump(obj) -> str:
-    """JSON for tool results (handles pydantic models and dates)."""
+    """JSON dump that handles pydantic models and dates."""
 
     def default(o):
         if isinstance(o, BaseModel):

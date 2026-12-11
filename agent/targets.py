@@ -1,10 +1,8 @@
-"""Daily calorie and protein targets, linked to the training plan.
+"""Daily calorie and macro targets based on the training plan.
 
-* Baseline: Mifflin-St Jeor BMR x non-exercise activity factor.
-* Training days add the estimated session cost (leg / full-body days cost more).
-* Goal: cut -20 %, maintain 0 %, bulk +10 % - applied per day, so a cut
-  always gives fewer calories than maintenance on the same kind of day.
-* Protein: g/kg by goal (reference weight capped at BMI 27), +0.2 g/kg on leg days.
+Mifflin-St Jeor BMR times an activity factor, plus the session cost on training
+days. Cut -20 %, maintain 0 %, bulk +10 %. Protein is g/kg by goal, with a bit
+more on leg days.
 """
 
 from __future__ import annotations
@@ -26,7 +24,7 @@ FAT_SHARE = 0.25
 
 class DayTargets(BaseModel):
     day: date
-    day_type: str  # rest | training | leg_day
+    day_type: str
     session: str | None
     kcal: int
     protein_g: int
@@ -55,7 +53,7 @@ def session_kcal(session: Session | None, minutes: int) -> float:
 def targets_for(profile: Profile, d: date, plan: TrainingPlan | None = None) -> DayTargets:
     session = plan.session_for(d) if plan else None
     if plan is None and WEEKDAYS[d.weekday()] in profile.available_days[: profile.days_per_week]:
-        # No plan yet: assume the user trains on their first N available days.
+        # no plan yet: assume the first N available days
         session = Session(day=WEEKDAYS[d.weekday()], name="Training", focus=["full_body"], exercises=[])
     maintenance = bmr(profile) * NEAT[profile.activity] + session_kcal(session, profile.session_minutes)
     kcal = maintenance * GOAL_FACTOR[profile.goal]
@@ -66,8 +64,7 @@ def targets_for(profile: Profile, d: date, plan: TrainingPlan | None = None) -> 
         notes.append(f"Target held at the {floor} kcal safety floor; talk to a dietitian before eating less.")
 
     leg_day = session is not None and session.is_leg_day
-    # Protein per kg of a reference weight: actual weight, capped at BMI 27 so that targets for
-    # heavier users aren't inflated by body fat.
+    # cap the weight at BMI 27 so protein isn't inflated for heavier users
     ref_weight = min(profile.weight_kg, 27 * (profile.height_cm / 100) ** 2)
     protein = ref_weight * (PROTEIN_G_PER_KG[profile.goal] + (LEG_DAY_PROTEIN_BONUS if leg_day else 0))
     fat = max(kcal * FAT_SHARE / 9, 0.6 * profile.weight_kg)

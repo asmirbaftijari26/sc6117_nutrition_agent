@@ -1,9 +1,7 @@
-"""Progressive overload from the training log, plus missed-session / stall handling.
+"""Weight recommendations from the training log, and missed sessions.
 
-Double progression: stay at a weight until every working set reaches the top of
-the rep range, then add the smallest increment (never more than 10 %).
-Stall: three sessions in a row without a better estimated 1RM -> reduce 10 %.
-Missed time: >= 7 days off -> resume at 90 %; >= 14 days -> 80 %.
+Increase only when every set hits the top of the rep range, by at most 10 %.
+Three sessions without progress: drop 10 %. A week off: 90 %, two weeks: 80 %.
 """
 
 from __future__ import annotations
@@ -24,7 +22,7 @@ STALL_RESET = 0.90
 
 class Recommendation(BaseModel):
     exercise: str
-    action: str  # start | increase | repeat | deload | hold | add_reps
+    action: str
     next_weight_kg: float | None
     target_reps: str
     reason: str
@@ -50,7 +48,7 @@ def recommend(p: Prescription, log: list[SetLog], gap_factor: float = 1.0) -> Re
     hist = sessions_for(p.exercise, log)
     reps = p.target
     if not hist:
-        if p.increment_kg <= 0:  # bodyweight / band: nothing to pick, progress with reps
+        if p.increment_kg <= 0:  # bodyweight: progress with reps
             what = "hold as long as you can with good form" if p.unit == "s" else "do as many good reps as you can"
             return Recommendation(exercise=p.exercise, action="start", next_weight_kg=None, target_reps=reps,
                                   reason=f"First time: {what}, stopping 2-3 short of failure (RPE ~7).")
@@ -73,7 +71,7 @@ def recommend(p: Prescription, log: list[SetLog], gap_factor: float = 1.0) -> Re
                               reason=("Hold 5-10 s longer per set" if p.unit == "s" else "Add a rep or two per set")
                               + " until you reach the top of the range.")
 
-    # Stall: best e1RM of each of the last N sessions never beat the session before it.
+    # stall = no better estimated 1RM in the last few sessions
     bests = [max(e1rm(s.weight_kg, s.reps) for s in sets) for _, sets in hist]
     if len(bests) > STALL_SESSIONS:
         recent = bests[-STALL_SESSIONS:]
@@ -83,7 +81,7 @@ def recommend(p: Prescription, log: list[SetLog], gap_factor: float = 1.0) -> Re
                                   reason=f"No progress in {STALL_SESSIONS} sessions: drop to {w} kg and build back up.")
 
     if all(s.reps >= p.rep_max for s in top_sets) and len(top_sets) >= p.sets:
-        # Round the step *down* to plates you can load (0.5 kg), so it never exceeds 10 %.
+        # round down to 0.5 kg so the step stays under 10 %
         step = math.floor(min(p.increment_kg, work * MAX_LOAD_JUMP) / 0.5) * 0.5
         if step <= 0:
             return Recommendation(exercise=p.exercise, action="add_reps", next_weight_kg=_round_to(work * gap_factor),
@@ -111,7 +109,7 @@ def gap_factor(log: list[SetLog], today: date) -> tuple[float, str | None]:
 
 
 def next_session(plan: TrainingPlan, log: list[SetLog], today: date) -> dict:
-    """The next planned session on/after today, with a weight for every exercise."""
+    """Next planned session from today, with weights."""
     for i in range(14):
         d = today + timedelta(days=i)
         s = plan.session_for(d)
@@ -141,8 +139,9 @@ def missed_sessions(plan: TrainingPlan, log: list[SetLog], today: date) -> list[
 
 
 def reschedule_missed(plan: TrainingPlan, missed: date, today: date) -> str:
-    """Move a missed session to a free available day later this week - never double up,
-    never remove the last rest day, never put two leg days back to back. Otherwise skip it."""
+    """Move a missed session to a free day later in the week, or skip it.
+
+    Never two sessions on one day, and no back-to-back leg days."""
     week = plan.week_for(missed)
     if week is None:
         return "That date is outside the plan."

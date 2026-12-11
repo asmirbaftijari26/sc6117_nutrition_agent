@@ -1,4 +1,4 @@
-"""Paths and settings. Everything that can change between machines lives here."""
+"""Paths and settings."""
 
 from __future__ import annotations
 
@@ -13,10 +13,9 @@ USERS_DIR = Path(os.getenv("NUTRITION_AGENT_USERS_DIR", DATA_DIR / "users"))
 
 load_dotenv(ROOT / ".env")
 
-# Model used for vision recognition, label reading and the coach chat.
+# default model for recognition and chat
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-# Reading a nutrition-label photo: small, sideways or folded print needs a stronger model. gpt-4o-mini
-# filled unreadable rows with made-up numbers in testing; this is one call per label photo.
+# label photos need a stronger model, gpt-4o-mini made up numbers it couldn't read
 OPENAI_LABEL_MODEL = os.getenv("OPENAI_LABEL_MODEL", "gpt-4o")
 _PLACEHOLDER_KEYS = {"", "your-key-here"}
 
@@ -31,5 +30,5 @@ def has_openai_key() -> bool:
 
 
 def hpb_live() -> bool:
-    """Look up dishes missing from our table on HPB SG FoodID at runtime (default on)."""
+    """Look up unknown dishes on HPB at runtime (on by default)."""
     return os.getenv("NUTRITION_AGENT_HPB_LIVE", "1").strip().lower() not in ("0", "false", "no", "")

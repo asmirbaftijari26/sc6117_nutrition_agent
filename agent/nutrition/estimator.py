@@ -1,11 +1,6 @@
-"""The full meal pipeline.
+"""Meal pipeline: recognise the dish, look it up, ask about the portion, remember answers.
 
-1. The model recognises the dish and its parts (recognition.py) - no numbers.
-2. The dish is looked up in the food database for kcal/macros per serving.
-3. Portion is estimated from the photo, then confirmed with a quick question.
-4. Packaged food is read from its label or barcode instead of being guessed.
-5. The user's answers and corrections are remembered (Memory) so their usual
-   meals get more accurate and need fewer questions over time.
+The model only names the food. Calories come from the database or the label.
 """
 
 from __future__ import annotations
@@ -28,7 +23,7 @@ from .recognition import LabelFacts, Recogniser
 PORTION_CV_CONFIRMED = 0.08
 PORTION_CV_GUESSED = 0.20
 LABEL_CV = 0.10
-MANUAL_CV = 0.10  # calories the user typed (stall sign, packaging, or their own estimate)
+MANUAL_CV = 0.10  # calories typed in by the user
 MAX_ADDON_QUESTIONS = 2
 HPB_LIVE_MIN_SCORE = 0.75
 HPB_LIVE_CV = 0.25
@@ -45,8 +40,8 @@ class Question(BaseModel):
 
 class ItemEstimate(BaseModel):
     label: str
-    recognised_as: str | None = None  # the model's own name for it (key for name corrections)
-    source: str  # database | hpb_live | label | barcode | unknown (asks the user) | manual
+    recognised_as: str | None = None  # name the model used, for corrections
+    source: str  # database, hpb_live, label, barcode, unknown or manual
     db_id: str | None = None
     portion: str = "regular"
     quantity: float = 1
@@ -60,9 +55,9 @@ class ItemEstimate(BaseModel):
     notes: list[str] = Field(default_factory=list)
     allergen_warnings: list[str] = Field(default_factory=list)
     label_facts: LabelFacts | None = None
-    amount: float | None = None  # g/ml consumed for packaged food
-    macros_missing: list[str] = Field(default_factory=list)  # e.g. ["fat_g"]: not known, not 0
-    label_check: bool = False  # the label was hard to read or doesn't add up: the user should check it
+    amount: float | None = None  # g or ml eaten (packaged food)
+    macros_missing: list[str] = Field(default_factory=list)  # unknown, not zero
+    label_check: bool = False  # user should double-check the label numbers
     confirmed: bool = False
 
 
@@ -96,7 +91,7 @@ class MealEstimate(BaseModel):
 
 
 def _range(kcal: float, cv: float) -> tuple[float, float]:
-    """~68% interval (one standard deviation), never negative."""
+    """+/- one standard deviation, clamped at 0."""
     return max(0.0, round(kcal * (1 - cv))), round(kcal * (1 + cv))
 
 
@@ -110,7 +105,7 @@ class MealPipeline:
         barcode_lookup=None,
         hpb=None,
     ):
-        """hpb: an HPBClient for looking up dishes missing from our table (None = off)."""
+        """hpb: optional HPBClient for dishes missing from our table."""
         self.rec = recogniser
         self.hpb = hpb
         self.db = db or load_db()
@@ -118,7 +113,6 @@ class MealPipeline:
         self.allergies = set(allergies or [])
         self.barcode_lookup = barcode_lookup or lookup_open_food_facts
 
-    # ------------------------------------------------------------------ analyse
     def analyse(
         self,
         text: str | None = None,
@@ -128,14 +122,12 @@ class MealPipeline:
         barcode: str | None = None,
         not_packaged: bool = False,
     ) -> MealEstimate:
-        """Return a draft estimate plus the clarifying questions to ask.
-        not_packaged: the user said it is a cooked meal, so never ask for a label."""
+        """Draft estimate plus the questions to ask. not_packaged=True skips the label request."""
         if label_text or label_image or barcode:
             return self._packaged(text, label_text, label_image, barcode)
 
         rec = self.rec.recognise(text, image)
-        # A meal in a takeaway box can be mistaken for packaged food: if the model also named dishes that
-        # are in our table, treat it as those dishes.
+        # takeaway boxes can look like packaged food, so prefer known dishes if the model found any
         known = any(r.db_id and self.db.get(r.db_id) for r in rec.items)
         if rec.is_packaged and not not_packaged and not known:
             if rec.barcode:
@@ -143,7 +135,7 @@ class MealPipeline:
             known_facts = self._facts_by_name(rec.packaged_name or text or "")
             if known_facts is not None:
                 return self._label_estimate(known_facts, "label", text, [self._remembered_note(known_facts)])
-            # Do not guess packaged food: ask for the label.
+            # never guess packaged food, ask for the label
             item = ItemEstimate(
                 label=rec.packaged_name or (text or "packaged food"),
                 source="label",
@@ -217,8 +209,7 @@ class MealPipeline:
         return ", ".join(parts)
 
     def _hpb_lookup(self, name: str):
-        """Dish not in our table: search HPB SG FoodID, take a confident match, and keep it
-        (in the table and in memory) so it resolves offline next time."""
+        """Look up an unknown dish on HPB and cache a confident match for next time."""
         from .food_db import Dish, save_live_dish
         from .hpb import HPBError, best_matches, serving_values
 
@@ -247,8 +238,7 @@ class MealPipeline:
         return dish, note
 
     def _unknown(self, name: str) -> ItemEstimate:
-        """Not in our table and not found on HPB: ask the user for the calories instead of letting
-        the model guess (a guessed number can be far off and still sound confident)."""
+        """Not found anywhere: ask the user for the calories rather than let the model guess."""
         return ItemEstimate(
             label=name, source="unknown", cv=MANUAL_CV,
             notes=["Not in our food table or HPB's database, so there is no reliable number. Enter the calories "
@@ -256,13 +246,11 @@ class MealPipeline:
             questions=[Question(key="kcal", text=f"How many calories was the {name}?")])
 
     def detail_questions(self, it: ItemEstimate, db_id: str | None = None) -> list[Question]:
-        """Portion / quantity / add-on questions for a dish, skipping the 'same as usual?' shortcut
-        (for when the user says it was different, or picked another dish)."""
+        """Portion, quantity and add-on questions, without the 'same as usual?' shortcut."""
         dish = self.db.get(db_id or it.db_id)
         tmp = it.model_copy(update={"db_id": dish.id, "addons": [a for a in it.addons if a in dish.addons]})
         return self._questions(dish, tmp, None)
 
-    # ------------------------------------------------------------------ packaged
     def _packaged(self, text, label_text, label_image, barcode) -> MealEstimate:
         facts: LabelFacts | None = None
         source = "label"
@@ -281,7 +269,7 @@ class MealPipeline:
         ok = ok and self._usable(facts)
         name = facts.product if facts.product and facts.product != "packaged food" else (text or "packaged food")
         if not ok and source == "label" and facts.barcode:
-            # The table was hard to read, but the barcode was legible: try the product database.
+            # table unreadable but barcode legible: try Open Food Facts
             alt = self._facts_from_cache(facts.barcode) or self.barcode_lookup(facts.barcode)
             if alt is not None and self._usable(alt):
                 alt_notes, alt_ok = self._check_label(alt)
@@ -291,7 +279,7 @@ class MealPipeline:
                              f"{alt.barcode or ''} (Open Food Facts)."] + alt_notes
         if not ok:
             known = self._facts_by_name(name)
-            if known is not None:  # a label the user gave or checked before beats a doubtful reading
+            if known is not None:  # prefer a label the user already confirmed
                 return self._label_estimate(known, "label", text, [self._remembered_note(known)], check=False)
         if not self._usable(facts):
             it = ItemEstimate(label=name, source="label", notes=[
@@ -319,15 +307,14 @@ class MealPipeline:
 
     @staticmethod
     def _usable(f: LabelFacts) -> bool:
-        """A label we can compute from: a nutrition panel with the energy per 100 g/ml or per serving."""
+        """True if the label has a nutrition table with energy per 100 g or per serving."""
         return f.nutrition_table_visible and (f.kcal_per_100 is not None or f.kcal_per_serving is not None)
 
     @staticmethod
     def _check_label(f: LabelFacts) -> tuple[list[str], bool]:
-        """Checks that need no model: energy ~ 4 x protein + 4 x carbs + 9 x fat, the per-serving column
-        matches the per-100 column, the pack is servings x serving size. Fixes kJ read as kcal and a missing
-        energy; returns notes and whether the numbers can be trusted without the user checking them.
-        Changes f in place."""
+        """Sanity checks on label numbers (4/4/9 rule, columns agree, pack size). Edits f in place.
+
+        Returns (notes, ok). ok=False means the user should check the numbers."""
         notes, ok = [], f.panel_fully_legible
         if not f.panel_fully_legible:
             notes.append("Part of the nutrition table was hard to read.")
@@ -338,7 +325,7 @@ class MealPipeline:
         for basis in ("per_100", "per_serving"):
             kcal = getattr(f, f"kcal_{basis}")
             per100 = kcal if basis == "per_100" else (kcal * 100 / f.serving_size if kcal and f.serving_size else None)
-            if kcal is not None and per100 is not None and per100 > 900:  # > pure fat: it was kJ
+            if kcal is not None and per100 is not None and per100 > 900:  # more than pure fat, so it must be kJ
                 kcal = round(kcal / 4.184)
                 setattr(f, f"kcal_{basis}", kcal)
                 notes.append(f"The energy looked like kJ: converted to {kcal:.0f} kcal.")
@@ -359,13 +346,13 @@ class MealPipeline:
             notes.append("The per-serving and per-100 columns don't match.")
         return notes, ok
 
-    # packaged products are remembered by barcode and by name, so a second photo of the front is enough
+    # remembered by barcode and by name, so next time a photo of the front is enough
     @staticmethod
     def _name_tokens(name: str) -> frozenset[str]:
         return frozenset(re.findall(r"[a-z0-9]+", name.lower())) - _NAME_STOPWORDS
 
     def _remember_facts(self, f: LabelFacts, barcode: str | None = None) -> None:
-        """Only labels that passed the checks, or that the user checked, are remembered."""
+        """Only call this for labels that passed the checks or were confirmed by the user."""
         for code in {barcode, f.barcode} - {None, ""}:
             self.memory.packaged[code] = f.model_dump()
         tokens = self._name_tokens(f.product or "")
@@ -395,7 +382,7 @@ class MealPipeline:
     @staticmethod
     def _validate_facts(raw: dict) -> LabelFacts:
         old = {"nutrition_table_visible": True, "panel_fully_legible": True, "barcode": None,
-               "servings_per_package": None}  # older saves lack these
+               "servings_per_package": None}  # missing in older saves
         return LabelFacts.model_validate(old | raw)
 
     def _facts_from_cache(self, barcode: str) -> LabelFacts | None:
@@ -427,7 +414,6 @@ class MealPipeline:
         it.macros = it.macros.rounded()
         it.kcal_low, it.kcal_high = _range(it.macros.kcal, it.cv)
 
-    # ------------------------------------------------------------------ compute
     def _compute(self, it: ItemEstimate, confirmed: bool) -> None:
         dish = self.db.get(it.db_id)
         macros = self.db.compute(dish, it.portion, it.quantity, it.addons)
@@ -449,22 +435,22 @@ class MealPipeline:
         var = 0.0
         for it in est.items:
             total = total + it.macros
-            var += (it.macros.kcal * it.cv) ** 2  # items treated as independent
+            var += (it.macros.kcal * it.cv) ** 2  # assume items are independent
         est.total = total.rounded()
         sd = math.sqrt(var)
         est.kcal_low, est.kcal_high = max(0, round(total.kcal - sd)), round(total.kcal + sd)
         return est
 
-    # ------------------------------------------------------------------ finalize
     def finalize(self, est: MealEstimate, answers: dict[int, dict] | None = None, remember: bool = True) -> MealEstimate:
-        """Apply the user's answers. answers = {item_index: {"portion": "large", "quantity": 3,
-        "addons": {"egg": True}, "amount": 250, "usual": "yes"}}. Missing answers keep the defaults."""
+        """Apply the user's answers, e.g. {0: {"portion": "large", "addons": {"egg": True}}}.
+
+        Anything not answered keeps its default."""
         answers = answers or {}
         for i, it in enumerate(est.items):
             a = answers.get(i, {})
             if it.source in ("label", "barcode"):
                 if it.label_facts is not None:
-                    if a.get("facts"):  # the user corrected the numbers read from the label
+                    if a.get("facts"):  # user edited the label numbers
                         it.label_facts = it.label_facts.model_copy(update=a["facts"])
                         it.notes, it.label_check = [], False
                         if remember:
@@ -493,7 +479,7 @@ class MealPipeline:
                 it.addons = [x for x in it.addons if x in dish.addons]
             said_no = str(a.get("usual", "yes")).lower() == "no"
             if said_no and not any(k in a for k in ("portion", "quantity", "addons", "db_id")):
-                # Not their usual, but no details given: log the default, flag it, don't learn from it.
+                # not the usual but no details given: log the default and don't learn from it
                 it.notes.append("You said this differed from your usual - tell me the portion/add-ons to correct it.")
                 self._compute(it, confirmed=False)
                 it.questions = []
@@ -517,7 +503,6 @@ class MealPipeline:
                 self.remember_answers(dish.id, it.portion, it.quantity if dish.counted else None, it.addons)
         return self._total(est)
 
-    # ------------------------------------------------------------------ memory
     def remember_answers(self, db_id: str, portion: str, quantity: float | None, addons: list[str]) -> None:
         from ..models import Correction
 
@@ -525,7 +510,7 @@ class MealPipeline:
         key = json.dumps({"p": portion, "q": quantity, "a": sorted(addons)})
         corr.portion_history = (corr.portion_history + [key])[-5:]
         common, n = Counter(corr.portion_history).most_common(1)[0]
-        if n >= 2:  # the same answer at least twice in the last five -> it's their usual
+        if n >= 2:  # same answer 2+ times in the last 5
             c = json.loads(common)
             corr.usual_portion, corr.usual_quantity, corr.usual_addons = c["p"], c["q"], c["a"]
         else:
@@ -535,8 +520,7 @@ class MealPipeline:
         self.memory.name_aliases[recognised.lower().strip()] = db_id
 
     def correct_kcal(self, db_id: str, estimated_kcal: float, actual_kcal: float) -> float:
-        """User says the real number was different (e.g. from the stall's sign).
-        Learn a personal scale factor for this dish (exponential moving average)."""
+        """User gave the real calories: update this dish's personal scale factor (moving average)."""
         from ..models import Correction
 
         if estimated_kcal <= 0 or actual_kcal <= 0:
@@ -549,13 +533,12 @@ class MealPipeline:
         corr.n_factor_updates += 1
         return corr.kcal_factor
 
-    # ------------------------------------------------------------------ log
     def to_entries(self, est: MealEstimate, day: date, meal: str = "meal") -> list[FoodEntry]:
         out = []
         for it in est.items:
             if it.macros.kcal <= 0 and (it.source == "unknown" or
                                         (it.source in ("label", "barcode") and it.label_facts is None)):
-                continue  # still waiting for a label, or for the calories of an unknown dish
+                continue  # still waiting for the user
             out.append(FoodEntry(
                 id=new_id(), day=day, meal=meal, description=it.label,
                 source=it.source if it.source in ("database", "hpb_live", "label", "barcode", "manual") else "manual",
@@ -568,7 +551,7 @@ class MealPipeline:
 
 
 def lookup_open_food_facts(barcode: str, timeout: float = 6.0) -> LabelFacts | None:
-    """Barcode lookup in the public Open Food Facts database (no personal data sent)."""
+    """Look up a barcode on Open Food Facts."""
     if not barcode.isdigit():
         return None
     url = f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
@@ -596,7 +579,7 @@ def lookup_open_food_facts(barcode: str, timeout: float = 6.0) -> LabelFacts | N
             return None
 
     def grams(s):
-        m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:g|ml)\b", str(s), re.I)  # '4 squares (25 g)' -> 25
+        m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:g|ml)\b", str(s), re.I)  # e.g. '4 squares (25 g)'
         if m:
             return float(m.group(1).replace(",", "."))
         try:

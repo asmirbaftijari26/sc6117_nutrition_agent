@@ -1,4 +1,4 @@
-"""HPB SG FoodID client, mapping, sync and live fallback - against a fake HPB (no network)."""
+"""HPB client tests, using a fake HPB server."""
 
 import csv
 import json
@@ -122,8 +122,8 @@ def test_sync_updates_reviewed_rows_only(client, tmp_path):
     assert len(report) == 3
     rows = {r["id"]: r for r in csv.DictReader(open(data / "food_db.csv", encoding="utf-8"))}
     assert float(rows["chicken_rice_steamed"]["kcal"]) == 475 and rows["chicken_rice_steamed"]["hpb_crid"] == "F05100133"
-    assert float(rows["satay_chicken"]["kcal"]) == 40  # HPB's 10 sticks -> our per-stick unit
-    assert rows["laksa"]["kcal"] == before["laksa"]["kcal"]  # 'review' rows are never touched
+    assert float(rows["satay_chicken"]["kcal"]) == 40  # per stick
+    assert rows["laksa"]["kcal"] == before["laksa"]["kcal"]
     addons = {r["id"]: r for r in csv.DictReader(open(data / "addons.csv", encoding="utf-8"))}
     assert float(addons["extra_rice"]["kcal"]) == pytest.approx(237.5)
     meta = json.loads((data / "hpb_meta.json").read_text())
@@ -135,13 +135,13 @@ def test_sync_updates_reviewed_rows_only(client, tmp_path):
 
 def test_live_fallback_finds_missing_dish(client, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    db = food_db_mod.load_db.__wrapped__(REAL_DATA)  # private copy; don't touch the shared cache
+    db = food_db_mod.load_db.__wrapped__(REAL_DATA)
     mem = Memory()
     p = MealPipeline(OfflineRecogniser(db), db=db, memory=mem, hpb=client[0])
     est = p.analyse(text="fish head curry")
     it = est.items[0]
     assert it.source == "hpb_live" and it.macros.kcal == 520 and "allergen" in " ".join(it.notes)
-    assert (tmp_path / food_db_mod.LIVE_DISHES).exists()  # persisted for later sessions
+    assert (tmp_path / food_db_mod.LIVE_DISHES).exists()
     calls = len(client[1].calls)
     again = p.analyse(text="fish head curry")  # now resolved from memory, no new HPB call
     assert again.items[0].db_id == it.db_id and len(client[1].calls) == calls

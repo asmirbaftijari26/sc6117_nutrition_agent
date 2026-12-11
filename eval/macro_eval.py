@@ -1,20 +1,12 @@
-"""Macro error: the model on its own vs. the full pipeline.
+"""Calorie and macro error: model alone vs. our pipeline.
 
     uv run python -m eval.macro_eval              # needs OPENAI_API_KEY
-    uv run python -m eval.macro_eval --offline    # harness smoke test, no API
+    uv run python -m eval.macro_eval --offline    # quick check without the API
 
-Ground truth (eval/meals.jsonl):
-* hawker   - food database value for the known portion/add-ons (as the spec allows)
-* packaged - nutrition label x amount eaten
-
-Systems compared on the same input (photo if the case has one, else the text):
-* model_only      - "How many calories is this?" straight to the model
-* pipeline_auto   - recognise -> database -> model's own portion guess (no questions)
-* pipeline_full   - as above, plus the user's answers to the quick questions
-                    ("regular or large?", "with egg?"), simulated from the ground truth;
-                    packaged food read from the label.
-
-Writes per-meal rows and a summary to eval/results/.
+Truth comes from eval/meals.jsonl (database values for hawker food, the label
+for packaged food). model_only asks the model for calories directly,
+pipeline_auto skips the questions, pipeline_full answers them from the truth.
+Results go to eval/results/.
 """
 
 from __future__ import annotations
@@ -62,13 +54,13 @@ def _read(rel: str | None) -> bytes | None:
 
 
 def simulated_answers(case: dict, est) -> dict[int, dict]:
-    """What the user would answer to the agent's questions."""
+    """Simulated user answers to the agent's questions."""
     if case["kind"] == "packaged":
         return {0: {"amount": case["amount"]}}
     if not est.items:
         return {}
     db = load_db()
-    # The user confirms the dish if the agent picked a different one.
+    # user corrects the dish if the agent got it wrong
     ans = {"db_id": case["db_id"], "portion": case["portion"], "quantity": case["quantity"],
            "addons": {a: (a in case["addons"]) for a in db.get(case["db_id"]).addons}}
     return {0: ans}
@@ -78,11 +70,11 @@ def run_pipeline(pipe: MealPipeline, case: dict, answer: bool) -> dict:
     img = _read(case.get("image"))
     text = case["text"] if not img else None
     if case["kind"] == "packaged":
-        # The label is read in both pipeline modes; without answers the amount defaults to one serving/pack.
+        # without answers the amount defaults to one serving or pack
         est = pipe.analyse(text=text, label_text=case.get("label_text"), label_image=_read(case.get("label_image")))
     else:
         est = pipe.analyse(text=text, image=img)
-    # No answers -> finalize keeps the model's own dish/portion guess.
+    # no answers: keep the model's guess
     est = pipe.finalize(est, simulated_answers(case, est) if answer else {}, remember=False)
     out = est.total.model_dump()
     out["kcal_low"], out["kcal_high"] = est.kcal_low, est.kcal_high

@@ -16,7 +16,7 @@ def pipe(**kw):
     return MealPipeline(OfflineRecogniser(), barcode_lookup=lambda b: None, **kw)
 
 
-# --------------------------------------------------------------------------- database
+# --- database ---
 @pytest.mark.parametrize("query,expected", [
     ("chicken rice", "chicken_rice_steamed"), ("ckt", "char_kway_teow"), ("cai png", "economy_rice_2v1m"),
     ("kopi o kosong", "kopi_o_kosong"), ("roti canai", "roti_prata_plain"), ("bak chor mee", "bak_chor_mee"),
@@ -29,7 +29,7 @@ def test_db_macros_are_consistent():
     for d in db.dishes.values():
         m = d.macros
         atwater = 4 * m.protein_g + 4 * m.carbs_g + 9 * m.fat_g
-        # HPB lab values use their own energy factors (fibre, sugar alcohols...), so allow more slack.
+        # HPB uses slightly different energy factors, so allow more slack
         tol = 0.20 if d.hpb_crid else 0.12
         assert abs(atwater - m.kcal) <= max(25, tol * m.kcal), d.id
         for a in d.addons:
@@ -45,7 +45,7 @@ def test_portion_and_addons():
     assert db.compute(satay, quantity=10).kcal == pytest.approx(10 * satay.macros.kcal)
 
 
-# --------------------------------------------------------------------------- recognition
+# --- recognition ---
 def test_offline_recognition():
     r = OfflineRecogniser().recognise("large chicken rice with egg and teh tarik less sugar", None)
     assert [(i.db_id, i.portion) for i in r.items] == [("chicken_rice_steamed", "large"), ("teh_tarik", "regular")]
@@ -67,7 +67,7 @@ def test_label_parsing():
     assert f.kcal_per_serving == 290 and f.kcal_per_100 is None
 
 
-# --------------------------------------------------------------------------- pipeline
+# --- pipeline ---
 def test_pipeline_asks_portion_and_addon_questions():
     est = pipe().analyse(text="chicken rice")
     keys = [q.key for _, q in est.questions]
@@ -97,7 +97,7 @@ def test_usual_order_is_remembered():
         p.finalize(p.analyse(text="chicken rice"), {0: {"portion": "large", "addons": {"egg": True}}})
     est = p.analyse(text="chicken rice")
     assert est.items[0].used_memory and est.items[0].portion == "large" and "egg" in est.items[0].addons
-    assert [q.key for _, q in est.questions] == ["usual"]  # one quick confirmation instead of three questions
+    assert [q.key for _, q in est.questions] == ["usual"]
 
 
 def test_kcal_correction_is_learned():
@@ -188,7 +188,7 @@ class BoxedMealRecogniser(OfflineRecogniser):
 
 def test_cooked_meal_in_a_box_is_not_treated_as_packaged():
     est = MealPipeline(BoxedMealRecogniser("nasi_lemak")).analyse(text="from school canteen")
-    assert est.items[0].source == "database" and est.items[0].questions  # dishes known: ask the dish questions
+    assert est.items[0].source == "database" and est.items[0].questions
 
 
 def test_packaged_without_known_dish_asks_for_label_unless_user_says_cooked():
@@ -198,7 +198,7 @@ def test_packaged_without_known_dish_asks_for_label_unless_user_says_cooked():
     assert est.items == [] and "describe" in est.notes[-1]
 
 
-# --------------------------------------------------------------------------- packaged: front of pack, memory, checks
+# --- packaged: front of pack, memory, checks ---
 BISCOFF_LABEL = ("Cadbury Dairy Milk with Biscoff | per 100g: energy 540 kcal, protein 6g, carbohydrate 67g, fat 30g"
                  " | pack 170g")
 
@@ -212,7 +212,7 @@ def facts(**kw) -> LabelFacts:
 
 
 class FrontOfPackRecogniser(OfflineRecogniser):
-    """The model sees only the front of a chocolate bar: a product name and an energy badge, no panel."""
+    """Only the front of a chocolate bar, no nutrition table."""
 
     def read_label(self, text, image):
         if text:
@@ -238,7 +238,7 @@ def test_packaged_product_is_remembered_by_name():
     p = MealPipeline(FrontOfPackRecogniser(), memory=mem, barcode_lookup=lambda b: None)
     first = p.finalize(p.analyse(label_text=BISCOFF_LABEL), {0: {"amount": 170}})
     assert first.total.kcal == pytest.approx(918)
-    # Next time: the front of the pack (label mode) or a meal photo is enough.
+    # next time the front of the pack is enough
     for est in (p.analyse(label_image=b"front"), p.analyse(image=b"photo")):
         it = est.items[0]
         assert it.label_facts is not None and it.amount == 170 and "label you gave before" in it.notes[0]
@@ -280,7 +280,7 @@ class LabelReader(OfflineRecogniser):
         return self.reading.model_copy()
 
 
-# The real case: a sideways, half-folded table. The reader got only the barcode right.
+# real case: sideways, folded table where only the barcode was read correctly
 GOOD_BAR = facts(product="Dairy Milk Biscoff", barcode="9300617310822", kcal_per_100=526, protein_per_100=7.6,
                  carbs_per_100=58, fat_per_100=29, serving_size=25, servings_per_package=6.8)
 
@@ -307,7 +307,7 @@ def test_doubtful_reading_must_be_checked_and_is_only_remembered_once_corrected(
              "serving_size": 25, "package_size": 170}
     final = p.finalize(est, {0: {"facts": fixed, "amount": 170}})
     assert final.total.kcal == pytest.approx(894) and not final.items[0].label_check
-    # the corrected label wins over the next doubtful reading of the same product
+    # the corrected label wins next time
     again = p.analyse(label_image=b"back").items[0]
     assert again.label_facts.kcal_per_100 == 526 and "label you gave before" in again.notes[0]
 

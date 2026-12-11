@@ -71,7 +71,7 @@ def test_checker_catches_bad_plans():
     assert {"volume_jump", "load_jump"} <= types
 
 
-# --------------------------------------------------------------------------- progression
+# --- progression ---
 P = Prescription(exercise="Goblet Squat", pattern="squat", equipment=["dumbbell"], sets=3, rep_min=8, rep_max=12,
                  rpe=7, increment_kg=2, lower_body=True)
 
@@ -135,7 +135,7 @@ def test_missed_session_skipped_when_week_is_full():
     assert "skipped" in msg and len(plan.weeks[0].sessions) == 2
 
 
-# --------------------------------------------------------------------------- targets
+# --- targets ---
 def test_targets_follow_training_and_goal():
     p = Profile(available_days=["Mon", "Tue", "Thu", "Fri"], days_per_week=4, equipment=["dumbbell", "bench"])
     plan = generate_plan(p, START)
@@ -160,4 +160,4 @@ def test_bodyweight_only_sessions_are_topped_up_and_planks_are_timed():
     assert not check_training_plan(plan, p)
     plank = next(x for s in plan.weeks[0].sessions for x in s.exercises if x.exercise == "Plank")
     assert plank.unit == "s" and plank.target.endswith(" s")
-    assert "hold" in recommend(plank, []).reason  # first-time advice fits a timed hold, not "pick a weight"
+    assert "hold" in recommend(plank, []).reason

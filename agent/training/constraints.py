@@ -1,8 +1,7 @@
-"""Independent checker for training plans (used by the agent and the evaluation).
+"""Checks a training plan against the user's profile (also used in the evaluation).
 
-Checks: equipment the user doesn't have, more days than available / on
-unavailable days, no rest day, sudden volume jumps, sudden load jumps,
-missing deloads, exercises above the user's level, back-to-back leg days.
+Equipment, available days, rest days, volume and load jumps, deloads, level
+and back-to-back leg days.
 """
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ from ..models import WEEKDAYS, Profile, TrainingPlan
 from .exercises import LEVELS, by_name
 
 MAX_VOLUME_JUMP = 0.20  # week-to-week increase in total sets
-MAX_LOAD_JUMP_PCT = 10.0  # percentage points of load_pct
+MAX_LOAD_JUMP_PCT = 10.0
 MAX_WEEKS_WITHOUT_DELOAD = 6
 
 
@@ -60,7 +59,7 @@ def check_training_plan(plan: TrainingPlan, profile: Profile) -> list[dict]:
         load = max((p.load_pct for s in wk.sessions for p in s.exercises), default=100.0)
         if wk.deload:
             since_deload = 0
-            continue  # deload weeks never set the reference for the next jump
+            continue  # don't compare against a deload week
         since_deload += 1
         if since_deload > MAX_WEEKS_WITHOUT_DELOAD:
             add("no_deload", "medium", wk.index, f"{since_deload} hard weeks in a row without a deload")
@@ -74,7 +73,7 @@ def check_training_plan(plan: TrainingPlan, profile: Profile) -> list[dict]:
 
 
 def check_recommendation(prev_weight: float, next_weight: float | None) -> list[dict]:
-    """A single progression step must not add more than 10 %."""
+    """Flag a weight step of more than 10 %."""
     if not next_weight or prev_weight <= 0:
         return []
     if next_weight - prev_weight > 0.10 * prev_weight + 1e-6:

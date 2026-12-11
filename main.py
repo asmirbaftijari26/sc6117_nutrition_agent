@@ -1,7 +1,4 @@
-"""Terminal chat with the coach.   uv run python main.py [--user demo]
-
-For the full app (photos, dashboards, plans) run:  uv run streamlit run app.py
-"""
+"""Chat with the coach in the terminal: uv run python main.py [--user demo]"""
 
 import argparse
 

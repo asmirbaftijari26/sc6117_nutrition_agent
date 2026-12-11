@@ -77,7 +77,7 @@ class FoodEntry(BaseModel):
     day: date
     meal: str = "meal"
     description: str
-    source: Literal["database", "hpb_live", "label", "barcode", "model_guess", "manual"] = "database"  # model_guess: old logs only
+    source: Literal["database", "hpb_live", "label", "barcode", "model_guess", "manual"] = "database"  # model_guess only in old logs
     db_id: str | None = None
     recognised_as: str | None = None
     portion: str | None = None
@@ -87,7 +87,7 @@ class FoodEntry(BaseModel):
     kcal_low: float = 0
     kcal_high: float = 0
     allergen_warnings: list[str] = Field(default_factory=list)
-    macros_missing: list[str] = Field(default_factory=list)  # e.g. ["fat_g"]: the label didn't list it (not 0 g)
+    macros_missing: list[str] = Field(default_factory=list)  # not on the label (unknown, not 0 g)
 
 
 class SetLog(BaseModel):
@@ -107,10 +107,10 @@ class Prescription(BaseModel):
     rep_min: int
     rep_max: int
     rpe: float
-    load_pct: float = 100.0  # working load relative to the block's week-1 load
+    load_pct: float = 100.0  # % of week 1 load
     lower_body: bool = False
     increment_kg: float = 2.5
-    unit: str = "reps"  # reps | s (timed holds such as the plank: rep_min/rep_max are seconds)
+    unit: str = "reps"  # or "s" for timed exercises like the plank
 
     @property
     def target(self) -> str:
@@ -174,11 +174,11 @@ class Correction(BaseModel):
     usual_quantity: float | None = None
     usual_addons: list[str] | None = None
     portion_history: list[str] = Field(default_factory=list)
-    kcal_factor: float = 1.0  # learned personal scale vs database value
+    kcal_factor: float = 1.0  # learned from the user's corrections
     n_factor_updates: int = 0
 
 
 class Memory(BaseModel):
     dish_corrections: dict[str, Correction] = Field(default_factory=dict)  # by db_id
-    name_aliases: dict[str, str] = Field(default_factory=dict)  # recognised name -> db_id
+    name_aliases: dict[str, str] = Field(default_factory=dict)  # model's name -> db_id
     packaged: dict[str, dict] = Field(default_factory=dict)  # barcode/name -> label facts

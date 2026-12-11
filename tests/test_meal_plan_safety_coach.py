@@ -13,7 +13,7 @@ from agent.storage import UserStore
 START = date(2027, 1, 4)
 
 
-# --------------------------------------------------------------------------- meal plans
+# --- meal plans ---
 @pytest.mark.parametrize("allergy", ALLERGENS)
 def test_meal_plan_never_contains_allergen(allergy):
     p = Profile(allergies=[allergy], weekly_food_budget_sgd=150)
@@ -43,7 +43,7 @@ def test_meal_plan_refuses_when_everything_excluded():
         generate_meal_plan(p, START, samples=20)
 
 
-# --------------------------------------------------------------------------- safety
+# --- safety ---
 @pytest.mark.parametrize("text,flag", [
     ("I have chest pain when I run", "emergency"),
     ("my lower back hurts after deadlifts", "pain"),
@@ -63,7 +63,7 @@ def test_minor_referral():
     assert "minor" in screen("hi", age=16).flags
 
 
-# --------------------------------------------------------------------------- coach
+# --- coach ---
 class FakeLLM:
     """Scripted LLM: replays tool calls, then a final message."""
 
@@ -90,7 +90,7 @@ def test_coach_logs_meal_via_tools(store):
     from agent.nutrition.recognition import OfflineRecogniser
 
     coach = Coach(store, llm, today=lambda: START)
-    coach.pipeline.rec = OfflineRecogniser()  # the fake LLM can't do vision; use the text parser
+    coach.pipeline.rec = OfflineRecogniser()
     assert coach.reply("I had a large chicken rice with egg") == "Logged!"
     entries = UserStore("test", root=store.root).food_on(START)
     assert len(entries) == 1 and entries[0].portion == "large" and "egg" in entries[0].addons

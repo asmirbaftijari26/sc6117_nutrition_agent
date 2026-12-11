@@ -1,4 +1,4 @@
-"""Thin wrapper around the OpenAI SDK (vision + structured output + tool calls)."""
+"""Small wrapper around the OpenAI client."""
 
 from __future__ import annotations
 

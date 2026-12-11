@@ -2,24 +2,85 @@
 
 Take a photo of your chicken rice and get a rough idea of what you ate. Get a gym plan that progresses week by week. The two are linked: you get more protein on leg day and fewer calories on a cut.
 
-## Quick start
+## Requirements
+
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**. It installs the right Python (3.12, pinned in `.python-version`) and the exact package versions from `uv.lock`, so you don't need to install Python yourself.
+- **An OpenAI API key** (optional). Without one the app runs in offline mode, see below. The models must support image input and structured outputs (defaults: `gpt-4o-mini`, and `gpt-4o` for label photos).
+- **Internet** for `uv sync`, the OpenAI calls, live HPB lookups and barcode lookups. The tests run fully offline.
+
+Developed and tested on Windows 11. macOS and Linux use the same commands, except for copying the `.env` file.
+
+## Setup
 
 ```powershell
+git clone https://github.com/asmirbaftijari26/sc6117_nutrition_agent.git
+cd sc6117_nutrition_agent
 uv sync
-copy .env.example .env       # then put your OpenAI key in .env
-uv run streamlit run app.py  # full app
-uv run python main.py        # terminal chat
-uv run pytest                # 104 tests, no API or network needed
 ```
 
-Without a key, these still work: text meal logging (offline parser), packaged-label logging from typed values, training plans, progression, rule-based meal plans and dashboards. Photo recognition, reading a label from a photo, AI meal plans, the chat coach and the model-only baselines need `OPENAI_API_KEY`. Set `OPENAI_MODEL` to change the model (default `gpt-4o-mini`; it must support image input and structured outputs).
+To add your OpenAI key, copy the example file and put the key in it:
+
+```powershell
+copy .env.example .env       # Windows
+cp .env.example .env         # macOS / Linux
+```
+
+```
+OPENAI_API_KEY=sk-...
+```
+
+`.env` is git-ignored, so the key never ends up in the repository.
+
+## Run
+
+```powershell
+uv run streamlit run app.py
+```
+
+The app opens at http://localhost:8501. The first load takes 10–20 seconds.
+
+On a fresh checkout there is no user data yet. Open **Profile** in the sidebar, fill in your details, then create a training plan in the **Training** tab. Data is saved per user in `data/users/<name>.json` (git-ignored). The **User data** field in the profile switches between users (default `demo`).
+
+Other commands:
+
+```powershell
+uv run python main.py        # chat with the coach in the terminal
+uv run pytest                # 112 tests, no API key or network needed
+```
+
+The evaluation scripts are described under [Evaluation](#evaluation-eval).
+
+## Offline mode (no API key)
+
+The sidebar shows a notice when no key is found. These still work: logging meals as text, packaged food from typed label values, training plans and progression, rule-based meal plans and all dashboards.
+
+These need the key: photo recognition, reading a label from a photo, AI meal plans and the Ask Coach chat.
+
+## Settings
+
+Set these in `.env` or as environment variables. Restart the app after changing them.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `OPENAI_API_KEY` | none | Turns on the model features |
+| `OPENAI_MODEL` | `gpt-4o-mini` | Recognition, AI meal plans and chat |
+| `OPENAI_LABEL_MODEL` | `gpt-4o` | Reading nutrition label photos |
+| `NUTRITION_AGENT_HPB_LIVE` | `1` | `0` turns off live HPB lookups for unknown dishes |
+| `NUTRITION_AGENT_USERS_DIR` | `data/users` | Where user data is saved |
+
+## Troubleshooting
+
+- **"No OPENAI_API_KEY" in the sidebar although `.env` exists:** check that the file is called `.env` (not `.env.txt`) and is in the project folder, then restart the app.
+- **Port 8501 already in use:** `uv run streamlit run app.py --server.port 8502`.
+- **Photos, unknown dishes or barcodes fail:** these need internet (OpenAI, HPB, Open Food Facts).
+- **Different font:** the theme loads Montserrat from Google Fonts. Without internet the default font is used.
 
 ## How the numbers are produced
 
 The model never gives the calories. The work is split into steps (`agent/nutrition/estimator.py`):
 
 1. **Recognise** (`recognition.py`). The vision model names the dish, its parts, the portion (small, regular, large or extra large), the count, and any visible extras. It maps the dish to a database id. It outputs no numbers.
-2. **Look up** (`food_db.py`). `data/food_db.csv` gives kcal and macros per standard serving for about 75 Singapore dishes, drinks and kueh, synced from HPB's SG FoodID (see below). `data/addons.csv` covers extras such as egg, extra rice, less gravy and siew dai. If a dish isn't in the table, the agent searches SG FoodID live, keeps a confident match for next time. If HPB doesn't have it either, the agent asks the user for the calories (from the stall's sign or the packaging) instead of letting the model guess; nothing is logged until they answer.
+2. **Look up** (`food_db.py`). `data/food_db.csv` gives kcal and macros per standard serving for 72 Singapore dishes, drinks and kueh, synced from HPB's SG FoodID (see below). `data/addons.csv` covers extras such as egg, extra rice, less gravy and siew dai. If a dish isn't in the table, the agent searches SG FoodID live, keeps a confident match for next time. If HPB doesn't have it either, the agent asks the user for the calories (from the stall's sign or the packaging) instead of letting the model guess; nothing is logged until they answer.
 3. **Portion question.** The agent asks at most 3 quick questions ("Regular or large?", "Did it come with an egg?"), shown word for word on the confirm screen and in the chat. The model's guesses from the photo are filled in as defaults. The user can also pick a different dish there if the recognition was wrong.
 4. **Packaged food.** Values come from the nutrition label: a photo read by the model as a transcription, or typed in. They can also come from a barcode lookup on Open Food Facts, which is cached per user. Packaged food is never estimated.
 5. **Memory** (`Memory` in `models.py`). If the user gives the same answer twice, it becomes their "usual" order, and next time they get one "Same as usual?" question. Corrections to calories teach a personal factor for each dish. Corrections to the dish name ("that was duck rice") are remembered too, whether made before logging or later from My journal.
@@ -45,7 +106,7 @@ Notes:
 - In HPB's data `-1` means "Trace" and is stored as 0; `null` means no data.
 - The live fallback is on by default. Turn it off with `NUTRITION_AGENT_HPB_LIVE=0`. Tests always run with it off.
 
-**Licence and attribution.** SG FoodID's Terms of Use (section 10) allow using, copying, modifying and redistributing the data, commercially or not. Two conditions apply: show a visible attribution notice with a link to the terms, and don't suggest HPB endorses the app. The app shows HPB's notice in the sidebar, using the date from `data/hpb_meta.json`. Keep that notice, and add it to your report and slides. The wording, which follows HPB's example in the terms, is `ATTRIBUTION` in `agent/nutrition/hpb.py`.
+**Licence and attribution.** SG FoodID's Terms of Use (section 10) allow using, copying, modifying and redistributing the data, commercially or not. Two conditions apply: show a visible attribution notice with a link to the terms, and don't suggest HPB endorses the app. The app shows HPB's notice in the sidebar, using the date from `data/hpb_meta.json`. Anyone reusing the data has to keep that notice. The wording, which follows HPB's example in the terms, is `ATTRIBUTION` in `agent/nutrition/hpb.py`.
 
 ## Training (`agent/training/`)
 
@@ -108,14 +169,14 @@ The script reports MAE for kcal, protein, carbs and fat, MAPE, % within 20 %, an
 | progression steps (900) | 0 % | no load jump over 10 % |
 | meal plans | 0 % | no allergen, diet or budget violations. Soft misses: protein under 85 % of target on ~22 % of days, kcal more than 15 % off on ~14 % of days (mostly tight budgets on a cut) |
 
-## Data caveats — read before reporting
+## Data caveats
 
-- **kcal and macros in `data/food_db.csv` come from HPB SG FoodID** (the `source` column names the HPB id, data source and year) for every dish except `nasi_lemak_basic` and `hainanese_curry_rice`, which HPB doesn't list as such. Those two, and the add-ons HPB has no single entry for (extra chicken, less gravy, extra sambal, tau kwa, siew dai...), are still my approximations, marked `approximation (not HPB)`.
-- **Some matches are judgement calls.** 52 matches were accepted automatically (score ≥ 0.85) and 27 were picked by hand; see `data/hpb_mapping.csv`. For chilli crab, oyster omelette, sambal kangkong and teh tarik, HPB's serving was scaled to a plate or cup by an estimated factor (the `factor` column). Spot-check the mapping before you report results. `data/hpb_sync_report.csv` shows each value before and after the sync; several changed a lot (char kway teow 738 → 974 kcal, laksa 634 → 417).
-- Price, allergen and `contains` tags are mine, not HPB's. They describe typical recipes, and stalls vary, so the agent says "usually contains".
+- **kcal and macros in `data/food_db.csv` come from HPB SG FoodID** (the `source` column names the HPB id, data source and year) for every dish except `nasi_lemak_basic` and `hainanese_curry_rice`, which HPB doesn't list as such. Those two, and the add-ons HPB has no single entry for (extra chicken, less gravy, extra sambal, tau kwa, siew dai...), are our own approximations, marked `approximation (not HPB)`.
+- **Some matches are judgement calls.** 52 matches were accepted automatically (score ≥ 0.85) and 27 were picked by hand; see `data/hpb_mapping.csv`. For chilli crab, oyster omelette, sambal kangkong and teh tarik, HPB's serving was scaled to a plate or cup by an estimated factor (the `factor` column). `data/hpb_sync_report.csv` shows each value before and after the sync; several changed a lot (char kway teow 738 → 974 kcal, laksa 634 → 417).
+- Price, allergen and `contains` tags are ours, not HPB's. They describe typical recipes, and stalls vary, so the agent says "usually contains".
 - **Live HPB matches use HPB's default serving, which is sometimes small** (e.g. fish head curry is "1 scoop = 100 g"). The serving is shown in the note, so check it before confirming.
-- **The 8 packaged-food labels in `eval/meals.jsonl` are illustrative placeholders** (`"illustrative_label": true`). Replace them with real labels you photograph.
-- Grocery prices are rough Singapore supermarket prices (SGD).
+- **The 8 packaged-food labels in `eval/meals.jsonl` are illustrative values**, not photographed labels (`"illustrative_label": true`).
+- Hawker and grocery prices are our own rough estimates (SGD), not live prices.
 
 ## Layout
 
@@ -126,7 +187,7 @@ agent/
   training/   exercises.py  planner.py  progression.py  constraints.py
 data/   food_db.csv  addons.csv  groceries.csv  recipes.json  exercises.csv
         hpb_mapping.csv  hpb_sync_report.csv  hpb_meta.json   (users/ and hpb_cache/ are git-ignored)
-eval/   meals.jsonl  macro_eval.py  plan_eval.py  photos/
-tests/  104 tests, run offline (HPB and the model are faked)
+eval/   meals.jsonl  macro_eval.py  plan_eval.py
+tests/  112 tests, run offline (HPB and the model are faked)
 app.py (Streamlit)   main.py (CLI chat)
 ```

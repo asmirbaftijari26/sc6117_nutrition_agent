@@ -1,4 +1,4 @@
-"""AI meal planner: the model proposes, code calculates, checks and falls back - with a scripted fake model."""
+"""AI meal planner tests with a scripted fake model."""
 
 from datetime import date
 
@@ -42,7 +42,7 @@ def week(base, **extra):
 
 
 class ScriptLLM:
-    """Returns the scripted weeks in order (repeating the last one) and records the prompts it was sent."""
+    """Returns the scripted weeks in order and records the prompts."""
 
     def __init__(self, *weeks):
         self.weeks, self.prompts = list(weeks), []
@@ -73,7 +73,7 @@ def test_ai_plan_numbers_come_from_the_data_not_the_model():
     groceries = load_groceries()
     dinner = next(m for m in mp.days[0].meals if m.slot == "dinner")
     kcal = sum(groceries[g].per100.kcal * grams / 100 for g, grams in dinner.ingredients.items())
-    assert dinner.macros.kcal == pytest.approx(kcal, abs=3)  # (ingredient grams are rounded)
+    assert dinner.macros.kcal == pytest.approx(kcal, abs=3)
     assert dinner.scale in (0.75, 1.0, 1.25, 1.5)  # portion tuned by code
     lunch = next(m for m in mp.days[0].meals if m.slot == "lunch")
     assert lunch.kind == "hawker" and lunch.cost_sgd == 6.0
@@ -105,22 +105,22 @@ def test_week_can_start_on_any_weekday():
 
 
 def test_falls_back_to_rules_when_ai_never_passes():
-    llm = ScriptLLM(week(PRICEY_DAY))  # S$50+ a day in hawker food it can't trim, every time
+    llm = ScriptLLM(week(PRICEY_DAY))  # way over budget every time
     mp = ai_meal_plan(PROFILE, START, None, llm)
-    assert len(llm.prompts) == 2  # first try + 1 revision; re-arranging chilli crab can't fit either
+    assert len(llm.prompts) == 2  # first try + 1 revision
     assert mp.planner == "rules_fallback" and "didn't pass the checks" in mp.notes[0]
     assert len(mp.days) == 7 and not [v for v in check_meal_plan(mp, PROFILE) if v["severity"] != "low"]
 
 
 def test_code_rearranges_the_ais_meals_when_its_week_is_over_budget():
     p = PROFILE.model_copy(update={"hawker_meals_per_week": 3})
-    day = {**GOOD_DAY, "lunch": hawker("Chilli crab", chilli_crab=1)}  # S$175 of crab alone: over budget
+    day = {**GOOD_DAY, "lunch": hawker("Chilli crab", chilli_crab=1)}
     llm = ScriptLLM(week(day))
     mp = ai_meal_plan(p, START, None, llm)
     assert mp.planner == "ai_arranged" and len(llm.prompts) == 2
     assert not [v for v in check_meal_plan(mp, p) if v["severity"] != "low"]
     ai_names = {"Oats with banana and eggs", "Chicken, rice and broccoli", "Yogurt and banana", "Chilli crab (hawker)"}
-    assert {m.name for d in mp.days for m in d.meals} <= ai_names  # only the AI's meals, arranged by code
+    assert {m.name for d in mp.days for m in d.meals} <= ai_names
 
 
 def test_falls_back_to_rules_when_the_request_fails():

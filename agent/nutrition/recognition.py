@@ -1,12 +1,8 @@
-"""Step 1 of the pipeline: recognise *what* the meal is - never how many calories.
+"""Recognise what the meal is (not how many calories it has).
 
-Two implementations:
-* ``OpenAIRecogniser`` - uses the vision model (photo or text).
-* ``OfflineRecogniser`` - keyword/fuzzy parser for text input. Used in tests,
-  offline demos and as a fallback when no API key is configured.
-
-``model_only`` is the *baseline* the spec asks us to compare against: the
-model is asked directly for calories and macros.
+OpenAIRecogniser uses the model, OfflineRecogniser is a simple text parser for
+tests and for running without an API key. model_only() is the baseline that
+asks the model for calories directly, used in the evaluation.
 """
 
 from __future__ import annotations
@@ -41,13 +37,13 @@ class Recognition(BaseModel):
 
 
 class LabelFacts(BaseModel):
-    # Every field is required (no defaults) because the OpenAI structured output schema must list them all.
+    # no defaults: OpenAI structured outputs need every field to be required
     product: str
-    # False when the input shows no nutrition information panel, e.g. only the front of the pack.
+    # False if there is no nutrition table, e.g. only the front of the pack
     nutrition_table_visible: bool
-    # False when part of the panel is cut off, folded, sideways, blurred or too small to read every number.
+    # False if part of the table is cut off, folded or blurry
     panel_fully_legible: bool
-    barcode: str | None  # digits under the barcode, only if clearly legible
+    barcode: str | None  # only if clearly readable
     kcal_per_100: float | None
     protein_per_100: float | None
     carbs_per_100: float | None
@@ -76,9 +72,7 @@ class Recogniser(Protocol):
     def model_only(self, text: str | None, image: bytes | None) -> ModelOnlyEstimate: ...
 
 
-# ---------------------------------------------------------------------------
-# OpenAI
-# ---------------------------------------------------------------------------
+# --- OpenAI ---
 
 RECOGNISE_SYSTEM = """You identify food in Singapore. You NEVER estimate calories or nutrients.
 Your job: name each dish, list visible components, estimate portion size and count, and map it
@@ -133,7 +127,7 @@ class OpenAIRecogniser:
         from .. import config
 
         user_text, imgs = self._inputs(text, image)
-        # photos go to the stronger label model; typed values are easy for the default one
+        # use the stronger model for label photos
         model = config.OPENAI_LABEL_MODEL if imgs else None
         return self.llm.structured(LABEL_SYSTEM, f"Nutrition label: {user_text}", LabelFacts, imgs, model=model)
 
@@ -142,9 +136,7 @@ class OpenAIRecogniser:
         return self.llm.structured(MODEL_ONLY_SYSTEM, f"How many calories is this? {user_text}", ModelOnlyEstimate, imgs)
 
 
-# ---------------------------------------------------------------------------
-# Offline (text only)
-# ---------------------------------------------------------------------------
+# --- Offline (text only) ---
 
 _PORTION_WORDS = [
     (r"\b(extra[ -]?large|xl|double portion|upsize[d]?)\b", "extra_large"),
@@ -176,8 +168,7 @@ _NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
 _PACKAGED_HINT = re.compile(r"\b(packet|packaged|bottle|can|box|bar|carton|sachet|cup noodle|label)\b", re.I)
 
 
-# Side items only count as add-ons inside a "with ..." clause, so that
-# "fried chicken wing" on its own is still recognised as a dish.
+# side items only count as add-ons after "with", so "fried chicken wing" alone is still a dish
 _WITH_ONLY = {"fried_chicken_wing", "white_rice", "youtiao", "peanut_sauce", "ketupat",
               "soft_boiled_eggs", "tau_kwa", "fried_fish", "curry_dip"}
 
@@ -200,7 +191,7 @@ def _strip_addons(part: str) -> tuple[str, list[str]]:
 
 
 class OfflineRecogniser:
-    """Heuristic recogniser for typed descriptions such as '3 egg prata and teh tarik'."""
+    """Keyword parser for typed meals like '3 egg prata and teh tarik'."""
 
     def __init__(self, db: FoodDB | None = None):
         self.db = db or load_db()
@@ -230,14 +221,13 @@ class OfflineRecogniser:
                 cleaned = cleaned[m.end():]
             cleaned = re.sub(r"\b(sticks?|pieces?|pcs|plate of|bowl of|cup of)\b", " ", cleaned, flags=re.I)
             words = [w for w in re.findall(r"[a-z]+", cleaned.lower()) if w not in ("on", "top", "the", "of", "a")]
-            # Later parts are usually components of the first dish ("ikan bilis and peanuts",
-            # "fried egg on top"): only start a new item on a confident match.
+            # later parts are often sides of the first dish, so only split on a confident match
             threshold = 0.72 if not items else 0.8
             match = self.db.best(cleaned, threshold=threshold) if words else None
             if items and items[-1].db_id:
                 prev = self.db.get(items[-1].db_id)
                 if set(words) <= set(re.findall(r"[a-z]+", f"{prev.name} {prev.serving_desc} {prev.hpb_description}".lower())):
-                    continue  # already part of the previous dish's standard serving
+                    continue  # already part of the previous dish
             if items and (match is None or (addons and len(words) <= 1)):
                 items[-1].visible_addons.extend(a for a in addons if a not in items[-1].visible_addons)
                 continue
@@ -279,9 +269,7 @@ def _num(pattern: str, text: str) -> float | None:
 
 
 def parse_label_text(text: str) -> LabelFacts:
-    """Parse typed label values, e.g.
-    'Yeo's soy milk | per 100ml: energy 52kcal, protein 2.6g, carbohydrate 6.8g, fat 1.6g | serving 250ml | pack 250ml'.
-    Recognises 'per 100g/ml' and 'per serving' blocks."""
+    """Parse typed label values, e.g. 'Soy milk | per 100ml: energy 52kcal, protein 2.6g | serving 250ml'."""
     unit = "ml" if re.search(r"\d\s*ml\b", text, re.I) else "g"
     product = re.split(r"[|:]", text)[0].strip()
 
@@ -301,7 +289,7 @@ def parse_label_text(text: str) -> LabelFacts:
     package = _num(r"(?:pack|package|net(?: weight| vol(?:ume)?)?)\D{0,4}?(\d+(?:\.\d+)?)\s*(?:g|ml)", text)
     return LabelFacts(
         product=product or "packaged food",
-        nutrition_table_visible=True, panel_fully_legible=True, barcode=None,  # the user typed the values
+        nutrition_table_visible=True, panel_fully_legible=True, barcode=None,
         servings_per_package=_num(r"servings? per (?:pack(?:age)?|container)\D{0,4}?(\d+(?:\.\d+)?)", text),
         kcal_per_100=_num(nutrient["kcal"], p100),
         protein_per_100=_num(nutrient["protein"], p100),

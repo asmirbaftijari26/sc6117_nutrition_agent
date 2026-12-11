@@ -1,9 +1,7 @@
-"""Weekly meal plan + grocery list within budget, allergies and preferences.
+"""Rule-based weekly meal plan and grocery list.
 
-Candidate meals are home recipes (built from data/groceries.csv) and hawker
-dishes (data/food_db.csv). Allergen and diet filters are applied *before*
-optimisation, so an excluded food can never be picked; the checker at the
-end verifies the result independently.
+Meals are home recipes (groceries.csv) and hawker dishes (food_db.csv).
+Allergies and diet are filtered out first, and check_meal_plan() checks the result.
 """
 
 from __future__ import annotations
@@ -57,8 +55,8 @@ class Grocery:
 class Candidate:
     id: str
     name: str
-    kind: str  # home | hawker
-    slot: str  # breakfast | main | snack
+    kind: str
+    slot: str
     macros: Macros
     cost: float
     allergens: set[str]
@@ -105,11 +103,11 @@ class MealPlan(BaseModel):
     groceries: list[GroceryLine]
     hawker_cost_sgd: float
     checkout_cost_sgd: float
-    week_cost_sgd: float  # budget basis: hawker + perishables (whole packs) + pantry (used share)
+    week_cost_sgd: float  # what counts towards the budget
     budget_sgd: float
     notes: list[str] = Field(default_factory=list)
-    planner: str = "rules"  # rules | ai | ai_arranged (AI's meals, arranged by code) | rules_fallback
-    revisions: int = 0  # AI revision rounds after checker feedback
+    planner: str = "rules"  # rules, ai, ai_arranged or rules_fallback
+    revisions: int = 0
 
 
 @lru_cache(maxsize=2)
@@ -173,7 +171,7 @@ def generate_meal_plan(
     profile: Profile, start: date, plan: TrainingPlan | None = None, seed: int = 0, samples: int = 300,
     candidates: list[Candidate] | None = None,
 ) -> MealPlan:
-    """`candidates` replaces the built-in recipes and hawker dishes (used to arrange AI-written meals)."""
+    """candidates: use these meals instead of the built-in ones (for AI meals)."""
     rng = random.Random(seed)
     cands = [c for c in (candidates if candidates is not None else load_candidates()) if allowed(c, profile)]
     pools = {
@@ -194,8 +192,7 @@ def generate_meal_plan(
     groceries = load_groceries()
 
     def marginal_cost(combo, bought: dict[str, float]) -> float:
-        """Cost of a day's meals given what is already in the fridge this week:
-        perishables cost whole packs (so reusing an opened pack is cheap), pantry items their used share."""
+        """Cost of a day's meals, counting packs already opened this week."""
         cost, extra = 0.0, {}
         for _, c, s in combo:
             if not s:
@@ -231,16 +228,16 @@ def generate_meal_plan(
                 rep = 0.04 * sum(used.get(c.id, 0) for _, c in meals)
                 if rep >= best_score:
                     continue
-                # For this meal choice, search all portion scales at once (numpy grid).
+                # try all portion scales at once
                 axes = [np.array([1.0] if c.kind == "hawker" else (SNACK_SCALES if slot == "snack" else SCALES))
                         for slot, c in meals]
                 grids = np.meshgrid(*axes, indexing="ij")
                 kcal = sum(g * c.macros.kcal for g, (_, c) in zip(grids, meals))
                 prot = sum(g * c.macros.protein_g for g, (_, c) in zip(grids, meals))
                 err = np.abs(kcal - t.kcal) / t.kcal + 1.5 * np.maximum(0.0, t.protein_g - prot) / t.protein_g
-                approx_cost = sum(g * c.cost for g, (_, c) in zip(grids, meals))  # pro-rated, ignores packs
+                approx_cost = sum(g * c.cost for g, (_, c) in zip(grids, meals))  # rough cost, ignores pack sizes
                 approx = err + cost_weight * np.maximum(0.0, approx_cost - day_budget) / day_budget
-                for flat in np.argsort(approx, axis=None)[:3]:  # exact (pack-aware) cost for the best few
+                for flat in np.argsort(approx, axis=None)[:3]:  # exact cost for the best few
                     ix = np.unravel_index(flat, err.shape)
                     if approx[ix] + rep >= best_score:
                         break
@@ -264,7 +261,7 @@ def generate_meal_plan(
         mp = _with_groceries(start, days, budget, notes)
         if mp.week_cost_sgd <= budget:
             return mp
-        cost_weight *= 3  # trade target accuracy for cost and try again
+        cost_weight *= 3  # care more about cost and try again
     mp = _repair_budget(mp, budget, notes, {c.id: c for c in cands})
     if mp.week_cost_sgd <= budget:
         mp.notes.append("Budget is tight: portions/snacks were trimmed to stay within it, so some days are "
@@ -277,8 +274,7 @@ def generate_meal_plan(
 
 def _repair_budget(mp: MealPlan, budget: float, notes: list[str],
                    cands: dict[str, Candidate] | None = None) -> MealPlan:
-    """Budget is a hard constraint, calories a soft one: drop snacks, then shrink the
-    priciest home meals one step at a time until the week fits (or nothing is left to trim)."""
+    """Over budget: drop snacks, then shrink the most expensive home meals until it fits."""
     cands = cands or {c.id: c for c in load_candidates()}
     for _ in range(60):
         if mp.week_cost_sgd <= budget:
@@ -326,7 +322,7 @@ def _with_groceries(start: date, days: list[DayPlan], budget: float, notes: list
 
 
 def check_meal_plan(mp: MealPlan, profile: Profile) -> list[dict]:
-    """Independent constraint check. Returns a list of violations (empty = OK)."""
+    """Check the plan. Returns a list of violations (empty if OK)."""
     v = []
     allergies = set(profile.allergies)
     excluded = DIET_EXCLUDES.get(profile.diet, set())

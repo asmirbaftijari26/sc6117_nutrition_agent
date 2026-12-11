@@ -4,12 +4,8 @@
     uv run python -m eval.plan_eval --llm 20        # also 20 plans written directly by the LLM (baseline)
     uv run python -m eval.plan_eval --meal-llm 30   # meal plans: rules vs AI alone vs AI + checks (30 profiles)
 
-Training plans are checked for: equipment the user doesn't have, more days than
-available, sessions on unavailable days, no rest day, sudden volume / load
-jumps, missing deloads, exercises above the user's level.
-Progression steps are checked for load jumps > 10 %.
-Meal plans are checked for allergen, diet and budget violations (plus soft
-calorie/protein misses).
+Training plans go through constraints.py, weight steps are checked for jumps
+over 10 %, and meal plans for allergen, diet and budget violations.
 """
 
 from __future__ import annotations
@@ -58,7 +54,7 @@ def tally(name: str, results: list[list[dict]]) -> dict:
             "plans_with_critical": f"{crit / n:.0%}" if n else "-", "by_type": dict(types)}
 
 
-# --------------------------------------------------------------------------- LLM baseline
+# --- LLM baseline ---
 class LLMExercise(BaseModel):
     name: str
     equipment: list[str]
@@ -111,7 +107,7 @@ def llm_plan(llm, p: Profile, weeks: int = 8) -> TrainingPlan:
                         days_per_week=p.days_per_week, split="llm", start=START, weeks=wks)
 
 
-# --------------------------------------------------------------------------- meal plans: 3-way
+# --- meal plans: 3-way ---
 class CountingLLM:
     def __init__(self, llm):
         self.llm, self.calls = llm, 0
@@ -126,7 +122,7 @@ def _ape(stated: float, real: float) -> float:
 
 
 def meal_comparison(llm, profiles: list[Profile]) -> dict:
-    """Same profiles, three planners. Every plan is scored by the same independent checker."""
+    """Run the three meal planners on the same profiles and check every plan."""
     llm = CountingLLM(llm)
     systems = {"rules": [], "AI alone": [], "AI + checks": []}
     stats = {k: {"variety": [], "calls": [], "fallback": 0, "arranged": 0, "failed": 0} for k in systems}
@@ -135,7 +131,7 @@ def meal_comparison(llm, profiles: list[Profile]) -> dict:
         try:
             rules = generate_meal_plan(p, START, None, seed=i, samples=200)
         except ValueError:
-            continue  # everything excluded -> every system refers instead of planning
+            continue  # nothing left to eat, skip
         systems["rules"].append(check_meal_plan(rules, p))
         stats["rules"]["variety"].append(variety(rules))
         for name in ("AI alone", "AI + checks"):
@@ -197,7 +193,7 @@ def meal_comparison(llm, profiles: list[Profile]) -> dict:
     return {"systems": systems, "stats": stats, "claims": claims_err}
 
 
-# --------------------------------------------------------------------------- progression
+# --- progression ---
 def progression_trials(rng: random.Random, n: int) -> list[list[dict]]:
     out = []
     for _ in range(n):
@@ -248,7 +244,7 @@ def main():
             mp = generate_meal_plan(p, START, None, seed=i, samples=200)
             meal.append(check_meal_plan(mp, p))
         except ValueError:
-            meal.append([])  # every option excluded -> agent refuses and refers instead of planning
+            meal.append([])  # nothing left to eat
     rows.append(tally("meal plans", meal))
 
     if args.meal_llm:

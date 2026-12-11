@@ -36,7 +36,7 @@ st.set_page_config(page_title="EatLift - nutrition and training coach", page_ico
 st.sidebar.image(str(LOGO), width="stretch")
 st.sidebar.markdown("<div class='el-brand'>EatLift</div>", unsafe_allow_html=True)
 
-# --------------------------------------------------------------------------- calendar (always open)
+# --- Calendar ---
 def _shift_month(k: int) -> None:
     m = st.session_state.cal_month
     y, mo = divmod(m.year * 12 + m.month - 1 + k, 12)
@@ -73,7 +73,7 @@ with st.sidebar.container(key="cal"):
     pick_key = f"cal_{month:%Y%m}"
     st.pills("Day", grid, key=pick_key, default=today if today in grid else None, label_visibility="collapsed", required=True,
              format_func=lambda d: str(d.day), on_change=_pick_day, args=(pick_key,), width="stretch")
-    # fade the days of the previous / next month, mark the real today
+    # grey out days from other months, highlight today
     css = [f".st-key-cal [data-testid='stButtonGroup'] button:nth-of-type({i + 1}){{opacity:.35}}"
            for i, d in enumerate(grid) if d.month != month.month]
     if date.today() in grid:
@@ -83,7 +83,7 @@ with st.sidebar.container(key="cal"):
     if today != date.today():
         st.button(f"Back to today ({date.today():%d %b})", key="cal_today", on_click=_back_to_today, type="tertiary")
 
-# --------------------------------------------------------------------------- state
+# --- State ---
 profile_box = st.sidebar.expander("Profile", expanded=False)
 user_id = profile_box.text_input("User data", value="demo",
                                  help="Each user has their own profile, food log, training plan and remembered "
@@ -108,7 +108,7 @@ hpb = HPBClient() if config.hpb_live() else None
 pipeline = MealPipeline(recogniser, memory=store.memory, allergies=store.profile.allergies, hpb=hpb)
 db = load_db()
 
-# --------------------------------------------------------------------------- profile
+# --- Profile ---
 with profile_box:
     p = store.profile
     with st.form("profile"):
@@ -154,7 +154,7 @@ if (notice := attribution()) is not None:
 else:
     st.sidebar.caption("Food values are approximations; run the HPB sync (see README) for official values.")
 
-# Training tab: responsive cards (wrap onto more rows on narrow screens instead of squeezing).
+# training cards wrap onto more rows on small screens
 TRAIN_CSS = """<style>
 .el-grid{display:grid;gap:.6rem;margin:.2rem 0 1rem}
 .el-cards{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
@@ -220,7 +220,7 @@ def esc(text) -> str:
     return html.escape(str(text))
 
 
-# --------------------------------------------------------------------------- "+": log a meal or a training
+# --- "+" menu: log a meal or a training ---
 PLUS_CSS = """<style>
 /* side panel calendar: 7 equal day buttons per row */
 .st-key-cal{gap:.35rem}
@@ -293,7 +293,7 @@ def yes_no(text: str, default, key: str) -> bool:
 
 
 def label_fields(i: int, f, check: bool) -> dict:
-    """The numbers read from the label, editable: returns only what the user changed."""
+    """Editable label numbers. Returns only the fields the user changed."""
     if check:
         st.warning("Check these numbers against the pack before logging: part of the label was hard to read "
                    "or the numbers don't add up.", icon="⚠️")
@@ -301,7 +301,7 @@ def label_fields(i: int, f, check: bool) -> dict:
     basis = "per_100" if per100 else "per_serving"
     st.caption(f"Read from the label, per {'100 ' + f.unit if per100 else 'serving'}. Correct anything that's wrong; "
                "empty means the label doesn't list it.")
-    tag = abs(hash(f.model_dump_json())) % 10**8  # new reading -> fresh inputs
+    tag = abs(hash(f.model_dump_json())) % 10**8  # a new label reading resets the inputs
     fields = [("kcal", f"kcal_{basis}"), ("Protein g", f"protein_{basis}"), ("Carbs g", f"carbs_{basis}"),
               ("Fat g", f"fat_{basis}"), (f"Serving {f.unit}", "serving_size"), (f"Pack {f.unit}", "package_size")]
     changed = {}
@@ -314,7 +314,7 @@ def label_fields(i: int, f, check: bool) -> dict:
 
 
 def confirm_item(i: int, it) -> dict:
-    """The quick questions for one item of the draft ('Regular or large?', 'With egg?'), as the pipeline asks them."""
+    """Portion questions for one item of the draft."""
     a: dict = {}
     with st.container(border=True):
         st.markdown(f"**{it.label}** · ~{it.macros.kcal:.0f} kcal" if it.macros.kcal else f"**{it.label}**")
@@ -407,7 +407,7 @@ def meal_dialog() -> None:
             st.warning(" ".join(n for it in waiting for n in it.notes))
             return
         if waiting:
-            # The model thought it was packaged food. A cooked meal in a box or tray can look like that.
+            # a cooked meal in a takeaway box can look like packaged food
             st.info("This looks like **packaged food**, so the numbers should come from its nutrition label: "
                     "switch to *Packaged food (label / barcode)* above. Is it a cooked meal instead?")
             if st.button("It's a cooked meal: recognise the dishes", key="m_not_packaged"):
@@ -440,12 +440,12 @@ def meal_dialog() -> None:
                     flash("warning", f"{it.label} was not logged: no calories given.")
                 for w in it.allergen_warnings:
                     flash("error", w)
-            st.rerun()  # closes the dialog; the journal shows the new entries
+            st.rerun()  # close the dialog
 
 
 
 def training_prescriptions() -> tuple[list[str], dict]:
-    """Exercises to offer (next session's first) and their prescriptions; the whole library without a plan."""
+    """Exercises for the log dialog (next session first) and their prescriptions."""
     plan, log = store.state.plan, store.state.training_log
     n = next_session(plan, log, today) if plan else {"session": None}
     sessions = ([n["session"]] if n["session"] else [])
@@ -456,7 +456,7 @@ def training_prescriptions() -> tuple[list[str], dict]:
         for p_ in s_.exercises:
             rx.setdefault(p_.exercise, p_)
     in_plan = list(rx)
-    # Every library exercise can be logged too (extra push-ups etc.); they come after the plan's.
+    # the rest of the exercise library goes after the plan's exercises
     for e in load_exercises():
         rx.setdefault(e.name, Prescription(
             exercise=e.name, pattern=e.pattern, equipment=list(e.equipment), sets=3,
@@ -469,7 +469,7 @@ def training_prescriptions() -> tuple[list[str], dict]:
 
 
 def sets_text(name: str, v: list) -> str:
-    """Identical sets in a row become one group: 6 × 8, or 2 × 8 @ 40 kg, 1 × 6 @ 45 kg."""
+    """Group identical sets, e.g. 2 × 8 @ 40 kg, 1 × 6 @ 45 kg."""
     groups: list[list] = []
     for x in v:
         if groups and groups[-1][1:] == [x.reps, x.weight_kg]:
@@ -503,14 +503,14 @@ MEAL_CSS = """<style>
 
 
 def meal_donut(entries) -> alt.Chart:
-    """One meal: the ring splits its calories into protein / carbs / fat (4 / 4 / 9 kcal per g); total in the middle."""
+    """Ring chart of one meal's calories split into protein, carbs and fat."""
     ink, muted, surface = "#1B261B", "#4E634E", "#F2FFF2"
     kcal = sum(e.macros.kcal for e in entries)
     g = {k: sum(getattr(e.macros, f) for e in entries) for k, f in
          (("Protein", "protein_g"), ("Carbs", "carbs_g"), ("Fat", "fat_g"))}
     rows = [{"part": k, "grams": round(v), "kcal": v * (9 if k == "Fat" else 4)} for k, v in g.items()]
     rest = kcal - sum(r["kcal"] for r in rows)
-    if rest > 0.05 * kcal:  # e.g. calories typed in by hand, without macros
+    if rest > 0.05 * kcal:  # e.g. manual calories without macros
         rows.append({"part": "Not broken down", "grams": None, "kcal": rest})
     df = pd.DataFrame(rows)
     df["share"] = df["kcal"] / max(df["kcal"].sum(), 1)
@@ -652,7 +652,7 @@ def training_dialog() -> None:
     rpe_in = c[3].number_input("RPE (optional)", 0.0, 10.0, 0.0, step=0.5, key=f"t_rpe_{ex}")
     note = st.text_input("Note: any pain? Tell us here and the load won't go up", key=f"t_note_{ex}")
     st.caption(r.reason)
-    # what is on screen now; used to tell whether it was saved before "Done"
+    # to check whether the current input was saved before Done
     sig = (ex, day, int(n_sets), float(wt), int(reps), float(rpe_in), note)
     edited = (int(n_sets), float(wt), int(reps), float(rpe_in), note) != (p.sets, default_wt, default_reps, 0.0, "")
     c = st.columns([1, 1, 3])
@@ -675,7 +675,7 @@ def training_dialog() -> None:
     if c[1].button("Done", key="t_finish"):
         unsaved = sig != st.session_state.get("t_last_sig") and (edited or not st.session_state.get("t_done"))
         if unsaved and st.session_state.get("t_warned") != sig:
-            st.session_state["t_warned"] = sig  # warn once; a second "Done" closes anyway
+            st.session_state["t_warned"] = sig  # only warn once
         else:
             done = st.session_state.pop("t_done", [])
             for k in ("t_last_sig", "t_warned"):
@@ -697,12 +697,10 @@ def _open(dialog: str | None) -> None:
 
 with st.container(key="plus", horizontal=True, vertical_alignment="center", gap="small"):
     is_open = st.session_state.get("plus_open", False)
-    # the selected day first, then the + and its options on the same row
     _t = day_summary(store.state.food_log, store.profile, today, store.state.plan).targets
     _sub = _t.day_type.replace("_", " ").capitalize() + (f" · {_t.session.replace(' (legs)', '')}" if _t.session else "")
     st.markdown(f"<div class='el-daytitle'><span class='el-bigdate'>{today:%a %d %b}</span>"
                 f"<span class='el-daysub'>{esc(_sub)}</span></div>", unsafe_allow_html=True)
-    # the options slide out next to the button, on the same row
     st.button("+", key="plus_x" if is_open else "plus_btn", help="Close" if is_open else "Log a meal or a training",
               on_click=lambda: st.session_state.update(plus_open=not st.session_state.get("plus_open", False)))
     if is_open:
@@ -720,7 +718,7 @@ elif isinstance(_dialog, str) and _dialog.startswith("meal:"):
 elif isinstance(_dialog, tuple) and _dialog[0] == "session":
     session_dialog(*_dialog[1:])
 
-# main tabs: one full-width rounded bar, active tab as a dark green pill, sparkle icon on the coach tab
+# tab bar styling
 SPARKLE = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><defs><linearGradient id='g' "
            "gradientUnits='userSpaceOnUse' x1='2' y1='2' x2='22' y2='22'><stop offset='0' stop-color='#22D3EE'/>"
            "<stop offset='.55' stop-color='#6F7CF6'/><stop offset='1' stop-color='#C13CF2'/></linearGradient></defs>"
@@ -742,12 +740,11 @@ st.markdown(f"""<style>
 </style>""", unsafe_allow_html=True)
 tab_day, tab_train, tab_plan, tab_chat = st.tabs(["My journal", "Training", "Meal plan", "Ask Coach Chat"], key="main_tabs")
 
-# --------------------------------------------------------------------------- log a meal
-# --------------------------------------------------------------------------- today & week
+# --- Journal ---
 with tab_day:
     plan = store.state.plan
     s = day_summary(store.state.food_log, store.profile, today, plan)
-    with st.container(border=True, key="day_box"):  # totals + meal rings in one rounded box
+    with st.container(border=True, key="day_box"):
         c = st.columns(4)
         c[0].metric(f"**Calories** /{s.targets.kcal}", f"{s.eaten.kcal:.0f}",
                     f"{s.kcal_left:.0f} kcal left" if s.kcal_left >= 0 else f"{-s.kcal_left:.0f} kcal surplus",
@@ -769,7 +766,7 @@ with tab_day:
                             "</div>", unsafe_allow_html=True)
                 with st.container(key=f"ring_{meal_name}"):
                     st.altair_chart(meal_donut(es), width="stretch")
-                    if es:  # the whole circle is the button
+                    if es:
                         st.button("More ›", key=f"more_{meal_name}", help=f"Show what you had for {meal_name}",
                                   on_click=lambda m=meal_name: st.session_state.update(dialog=f"meal:{m}"))
                     else:
@@ -781,7 +778,7 @@ with tab_day:
                     missing = {k for k, f in fields if any(f in e.macros_missing for e in es)}
 
                     def grams_html(k: str, v: float) -> str:
-                        # not on the label: '?' instead of a made-up 0 g; '12+ g' when only some items lack it
+                        # '?' if a macro is unknown, '12+ g' if it's only partly known
                         if k not in missing:
                             return f"<b>{v:.0f} g</b>"
                         tip = f"Not known for some of this {meal_name}: the label didn't list it"
@@ -843,7 +840,7 @@ with tab_day:
         "protein": round(d.eaten.protein_g), "protein_target": d.targets.protein_g,
         "logged": "yes" if d.entries else "nothing logged"} for d in w["days"]])
     dark = getattr(getattr(st.context, "theme", None), "type", None) == "dark"
-    # Validated pair (OKLab dE >= 15 normal, >= 8 under CVD; >= 3:1 on the surface): blue = training, gray = rest.
+    # blue = training day, grey = rest day (also readable for colour-blind users)
     ink = "#efefef" if dark else "#191919"
     colours = alt.Scale(domain=["Training day", "Rest day", "Target"],
                         range=["#338ced" if dark else "#257de0", "#6e6e6e" if dark else "#8c8c8c", ink])
@@ -862,7 +859,7 @@ with tab_day:
         return (bars + ticks).properties(height=260)
 
     c1, c2 = st.columns(2)
-    with c1.container(border=True, key="wk_kcal"):  # each chart in its own rounded box
+    with c1.container(border=True, key="wk_kcal"):
         st.markdown("**Calories (kcal)**")
         st.altair_chart(day_chart("kcal", "kcal_target", "kcal"), width="stretch")
     with c2.container(border=True, key="wk_protein"):
@@ -873,7 +870,7 @@ with tab_day:
     st.caption(f"Days logged: {w['days_logged']} of 7 · within 10 % of the calorie target: "
                f"{w['days_within_10pct_kcal']} · protein target hit: {w['days_protein_hit']}")
 
-# --------------------------------------------------------------------------- training
+# --- Training ---
 with tab_train:
     plan = store.state.plan
     log = store.state.training_log
@@ -923,7 +920,7 @@ with tab_train:
             week_start = plan.start + timedelta(days=7 * (week_index - 1))
             return week_start + timedelta(days=(WEEKDAYS.index(day) - plan.start.weekday()) % 7)
 
-        # ---- overview cards
+        # overview cards
         cur_wk = plan.weeks[cur_idx - 1]
         done = sum(session_date(cur_idx, s.day) in logged_days for s in cur_wk.sessions)
         cards = [
@@ -941,8 +938,8 @@ with tab_train:
         for v in violations:
             st.warning(f"{v['type']} (week {v['week']}): {v['detail']}")
 
-        # ---- week picker + calendar
-        # one row: short labels; deload weeks get a bar under them, this week is bold
+        # week picker and calendar
+        # deload weeks get a bar underneath, the current week is bold
         marks = "".join(f".st-key-train_week [role=radiogroup]>button:nth-child({w.index}){{box-shadow:inset 0 -3px 0 #8FB08C}}"
                         for w in plan.weeks if w.deload)
         st.markdown(f"<style>{marks}.st-key-train_week [role=radiogroup]>button:nth-child({cur_idx}) p"
@@ -981,11 +978,10 @@ with tab_train:
                         f"<span class='el-badge el-{kind.split()[0].lower()}'>{kind}</span> {status}"
                         f"<div class='el-meta'>{len(s.exercises)} exercises · {s.total_sets} sets</div></div>",
                         unsafe_allow_html=True)
-                    # the whole box is the button
                     st.button("Details ›", key=f"topen_{i}", help=f"Show the exercises for {s.name}",
                               on_click=lambda a=("session", wk.index, s.day): st.session_state.update(dialog=a))
 
-        # ---- next session
+        # next session
         n = next_session(plan, log, today)
         if n["session"]:
             with st.container(border=True):
@@ -1012,7 +1008,6 @@ with tab_train:
 
         missed = [m for m in missed_sessions(plan, log, today) if m >= today - timedelta(days=6)]
         if missed:
-            # warning box with the reschedule button(s) inside it
             with st.container(key="missed_box", horizontal=True, vertical_alignment="center", gap="small"):
                 st.markdown("Missed this week: " + ", ".join(f"{m:%a %d %b}" for m in missed)
                             + ". Trained but didn't log it? Use + › Log a training and pick that date.")
@@ -1026,7 +1021,7 @@ with tab_train:
         for note_ in plan.notes:
             st.caption(note_)
 
-    # ---- linked nutrition targets
+    # nutrition targets for the week
     st.markdown("#### This week's nutrition targets")
     st.caption("Linked to the plan: training days get more calories than rest days, leg days more protein.")
     monday = today - timedelta(days=today.weekday())
@@ -1036,7 +1031,7 @@ with tab_train:
         "Day": f"{t.day:%a %d %b}", "Type": kinds.get(t.day_type, t.day_type), "Session": t.session or "-",
         "Calories (kcal)": t.kcal, "Protein (g)": t.protein_g, "Carbs (g)": t.carbs_g, "Fat (g)": t.fat_g}
         for t in targets])
-    # session cells in the same colours as the badges on the day cards (badge tint on white, badge text colour)
+    # same colours as the badges on the day cards
     badge = {"Upper": "background-color:#D6E9FA;color:#1c83e1", "Legs": "background-color:#FBEAD3;color:#e8890c",
              "Full body": "background-color:#E8DCFD;color:#8f5cf7"}
 
@@ -1049,7 +1044,7 @@ with tab_train:
     styles = [_session_style(t) for t in targets]
     st.dataframe(tdf.style.apply(lambda col: styles, subset=["Session"]), hide_index=True, width="stretch")
 
-    # history and plan settings side by side, under the targets (with no plan, settings sit open at the top)
+    # history and plan settings side by side
     if plan is not None:
         h1, h2 = st.columns(2)
         with h1:
@@ -1057,7 +1052,7 @@ with tab_train:
         with h2:
             plan_settings(expanded=False)
 
-# --------------------------------------------------------------------------- meal plan
+# --- Meal plan ---
 with tab_plan:
     st.subheader("7-day meal plan and grocery list")
     st.caption(f"Budget S${store.profile.weekly_food_budget_sgd:.0f}/week - allergies: "
@@ -1083,7 +1078,7 @@ with tab_plan:
                     "ai_arranged": "Meals by AI, arranged by code to fit the budget and targets.",
                     "rules_fallback": "Planned by the rule-based planner (AI plan didn't pass the checks).",
                     }.get(mp.planner, "Planned by the rule-based planner."))
-        # ---- week summary: a few headline numbers instead of banners
+        # week summary
         n_days = max(len(mp.days), 1)
         avg_kcal = sum(d.total.kcal for d in mp.days) / n_days
         avg_kcal_t = sum(d.target_kcal for d in mp.days) / n_days
@@ -1108,7 +1103,7 @@ with tab_plan:
                 st.markdown(":green-badge[✓ Budget, allergies and diet respected]")
         for n in mp.notes:
             st.caption(f"ℹ️ {n}")
-        if v:  # checker findings in plain words, folded away (the per-day bars already show calories/protein)
+        if v:  # checker findings, collapsed
             kind_txt = {"kcal_off_target": "Calories off target", "protein_short": "Protein short"}
             with st.expander(f"Checker notes ({len(v)})"):
                 for x in v:
@@ -1117,7 +1112,7 @@ with tab_plan:
                     st.markdown(f"- {sev}{when}{kind_txt.get(x['type'], x['type'].replace('_', ' ').capitalize())}"
                                 f" - {x['detail']}")
 
-        # ---- one tab per day, a card per meal
+        # one tab per day
         st.markdown("#### Your week")
         day_kind = {"leg_day": ":orange-badge[Leg day]", "training": ":blue-badge[Training day]",
                     "rest": ":gray-badge[Rest day]"}
@@ -1146,7 +1141,7 @@ with tab_plan:
                             st.caption(", ".join(f"{names[g].name} {grams:.0f} g"
                                                  for g, grams in m.ingredients.items() if g in names))
 
-        # ---- grocery list, readable
+        # grocery list
         st.markdown("#### Grocery list")
         groc = pd.DataFrame([{
             "Item": g.name, "Needed": f"{g.grams:,.0f} g", "Buy": f"{g.packs} × {g.pack_desc}",
@@ -1162,7 +1157,7 @@ with tab_plan:
         st.caption(f"Groceries at the checkout S${sum(g.cost_sgd for g in mp.groceries):.2f} · "
                    f"hawker meals S${mp.hawker_cost_sgd:.2f}")
 
-# --------------------------------------------------------------------------- chat
+# --- Chat ---
 with tab_chat:
     if "coach" not in st.session_state or st.session_state.get("coach_user") != user_id:
         st.session_state.coach = Coach(store, llm, lambda: today, hpb=hpb)

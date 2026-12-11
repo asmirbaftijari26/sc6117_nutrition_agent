@@ -4,16 +4,13 @@ Data source: https://pphtpc.hpb.gov.sg/web/sgfoodid/tools/food-search
 Licence: SG FoodID Terms of Use, section 10 (use, copy, modify and redistribute the
 Data with attribution; no implied HPB endorsement). See ATTRIBUTION below.
 
-The site has no documented public API. This uses the JSON endpoints the website
-itself calls, so it can change without notice. To stay light on HPB's servers:
-every response is cached on disk, requests are spaced >= 1 s apart, and the
-food table is synced once (``sync``) rather than queried per meal. Only the
-live fallback for dishes we don't have makes runtime calls.
+There's no official API, so this uses the JSON endpoints the website calls.
+Responses are cached and requests are at least 1 s apart.
 
 CLI:
     uv run python -m agent.nutrition.hpb search "chicken rice"
-    uv run python -m agent.nutrition.hpb map      # propose matches -> data/hpb_mapping.csv
-    uv run python -m agent.nutrition.hpb sync     # reviewed matches -> data/food_db.csv, data/addons.csv
+    uv run python -m agent.nutrition.hpb map      # writes data/hpb_mapping.csv
+    uv run python -m agent.nutrition.hpb sync     # updates food_db.csv and addons.csv
 """
 
 from __future__ import annotations
@@ -50,7 +47,7 @@ ATTRIBUTION = (
     "representation is made as to the accuracy or completeness of the data contained herein."
 )
 
-AUTO_OK = 0.85  # mapping score at/above which a match is accepted without review
+AUTO_OK = 0.85  # matches above this are accepted automatically
 
 
 class HPBError(RuntimeError):
@@ -115,7 +112,7 @@ class HPBClient:
         return data
 
 
-# ---------------------------------------------------------------------------- parsing
+# --- parsing ---
 def nutrient(v) -> float | None:
     """HPB encodes 'Trace' as -1 and 'no data' as null."""
     if v is None:
@@ -134,7 +131,7 @@ def parse_portion(text: str | None) -> tuple[float, str, float | None]:
 
 
 def serving_values(d: dict) -> dict:
-    """Macros for HPB's default serving (edible + non-edible weight, as HPB reports it)."""
+    """Macros for HPB's default serving."""
     n = d["calculatedFoodNutrients"]
     count, unit, grams = parse_portion(d.get("defaultPortion"))
     vals = {"kcal": nutrient(n.get("energy")), "protein_g": nutrient(n.get("protein")),
@@ -147,7 +144,7 @@ def serving_values(d: dict) -> dict:
             "source": f"HPB SG FoodID {d.get('crId')} ({d.get('sourceOfData', '?')}, {d.get('yearOfData', '?')})"}
 
 
-# ---------------------------------------------------------------------------- matching
+# --- matching ---
 _PENALTY = re.compile(r"\b(raw|vegetarian|mock|only|baked|uncooked|powder|dried)\b")
 
 
@@ -157,7 +154,7 @@ def _norm(s: str) -> str:
 
 
 def name_variants(name: str, aliases: list[str]) -> list[str]:
-    """'Chicken rice (steamed)' -> ['chicken rice steamed', 'steamed chicken rice', 'chicken rice', ...aliases]"""
+    """Search terms for a dish name, e.g. 'Chicken rice (steamed)' -> 'chicken rice', ..."""
     out = [name]
     m = re.match(r"(.*?)\s*\((.*?)\)\s*$", name)
     if m:
@@ -190,11 +187,10 @@ def best_matches(client: HPBClient, name: str, aliases: list[str], k: int = 3) -
     return sorted(((match_score(i["name"], variants), i) for i in seen.values()), key=lambda x: -x[0])[:k]
 
 
-# ---------------------------------------------------------------------------- map / sync
+# --- map / sync ---
 FIELDS = ["kind", "our_id", "our_name", "factor", "status", "score", "hpb_crid", "hpb_name", "candidates", "note"]
 
-# Add-ons that correspond to a plain HPB food. factor scales HPB's default serving
-# (e.g. extra rice = half a serving of plain rice, less rice = minus half).
+# add-ons that map to a plain HPB food, factor = share of HPB's serving (extra rice = 0.5)
 ADDON_QUERIES = {
     "egg": ("fried egg", 1.0), "extra_rice": ("white rice", 0.5), "less_rice": ("white rice", -0.5),
     "white_rice": ("white rice", 1.0), "youtiao": ("you tiao", 1.0), "fried_chicken_wing": ("fried chicken wing", 1.0),
@@ -204,7 +200,7 @@ ADDON_QUERIES = {
 
 
 def build_mapping(client: HPBClient, path: Path = MAPPING, log=print) -> list[dict]:
-    """Propose an HPB match for every dish (and simple add-on). Keeps rows a human already reviewed."""
+    """Suggest an HPB match for each dish and add-on, keeping rows already reviewed."""
     existing = {(r["kind"], r["our_id"]): r for r in read_mapping(path)} if path.exists() else {}
     rows = []
     with open(config.DATA_DIR / "food_db.csv", encoding="utf-8") as f:
@@ -258,9 +254,9 @@ def _write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
 
 
 def sync(client: HPBClient, mapping_path: Path = MAPPING, data_dir: Path | None = None, log=print) -> list[dict]:
-    """Overwrite kcal/macros/serving in food_db.csv and addons.csv with HPB values for every
-    mapping row whose status is 'ok' or 'auto'. Rows marked 'review' or 'skip' are left alone.
-    Old and new values are written to hpb_sync_report.csv."""
+    """Copy HPB values into food_db.csv and addons.csv for rows marked 'ok' or 'auto'.
+
+    Old and new values go to hpb_sync_report.csv."""
     data_dir = Path(data_dir or config.DATA_DIR)
     mapping = [r for r in read_mapping(mapping_path) if r["status"] in ("ok", "auto") and r["hpb_crid"]]
     pending = [r["our_id"] for r in read_mapping(mapping_path) if r["status"] == "review"]
@@ -280,7 +276,7 @@ def sync(client: HPBClient, mapping_path: Path = MAPPING, data_dir: Path | None 
             addon_fields.append(extra)
     by_id = {("dish", d["id"]): d for d in dishes} | {("addon", a["id"]): a for a in addons}
 
-    # Re-running sync must not lose the original (pre-HPB) values recorded the first time.
+    # keep the original pre-HPB values when sync runs again
     first: dict[tuple[str, str], dict] = {}
     if (data_dir / REPORT.name).exists():
         with open(data_dir / REPORT.name, encoding="utf-8", newline="") as f:
@@ -292,13 +288,13 @@ def sync(client: HPBClient, mapping_path: Path = MAPPING, data_dir: Path | None 
             continue
         v = serving_values(client.details(m["hpb_crid"]))
         if m["kind"] == "dish":
-            per = float(m.get("factor") or 1)  # e.g. our serving is 2 eggs, HPB's is 1
+            per = float(m.get("factor") or 1)
             if row["unit"] == "piece" and v["count"] > 1:
-                per /= v["count"]  # our counted items are per piece
+                per /= v["count"]
             new = {"kcal": v["kcal"] * per, "protein_g": v["protein_g"] * per, "carbs_g": v["carbs_g"] * per,
                    "fat_g": v["fat_g"] * per, "serving_g": v["serving_g"] * per}
             new["serving_desc"] = row["serving_desc"] if per != 1 else (v["portion_text"] or row["serving_desc"])
-            row["hpb_description"] = v["description"]  # lists the components ("rice with chicken wing, egg, ...")
+            row["hpb_description"] = v["description"]
         else:
             k = float(m["factor"] or 1)
             new = {"kcal": v["kcal"] * k, "protein_g": v["protein_g"] * k, "carbs_g": v["carbs_g"] * k,

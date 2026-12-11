@@ -1,8 +1,6 @@
-"""Singapore food composition table (hawker dishes + add-ons) and fuzzy lookup.
+"""Singapore food table (hawker dishes and add-ons) with fuzzy name lookup.
 
-The values in data/food_db.csv are per standard serving and follow the HPB
-Energy & Nutrient Composition database style. Verify / replace them with the
-official HPB values before reporting results.
+Values are per standard serving, synced from HPB SG FoodID (see hpb.py).
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ from .. import config
 from ..models import Macros
 
 PORTION_FACTORS = {"small": 0.75, "regular": 1.0, "large": 1.3, "extra_large": 1.6}
-COUNTED_UNITS = {"piece"}  # items logged by count rather than portion size
+COUNTED_UNITS = {"piece"}  # logged by count, not portion
 
 
 def _split(v: str) -> list[str]:
@@ -76,7 +74,7 @@ class FoodDB:
     def __init__(self, dishes: list[Dish], addons: list[Addon]):
         self.dishes: dict[str, Dish] = {}
         self.addons = {a.id: a for a in addons}
-        self._index: list[tuple[str, str]] = []  # (normalised name/alias, dish id)
+        self._index: list[tuple[str, str]] = []
         for d in dishes:
             self.add(d)
 
@@ -85,7 +83,7 @@ class FoodDB:
         for n in [d.name, d.id.replace("_", " "), *d.aliases]:
             self._index.append((_norm(n), d.id))
 
-    # -- lookup -----------------------------------------------------------
+    # lookup
     def get(self, dish_id: str) -> Dish | None:
         return self.dishes.get(dish_id)
 
@@ -116,7 +114,7 @@ class FoodDB:
     def names_for_prompt(self) -> str:
         return "\n".join(f"- {d.id}: {d.name} ({d.serving_desc})" for d in self.dishes.values())
 
-    # -- computation ------------------------------------------------------
+    # computation
     def compute(
         self, dish: Dish, portion: str = "regular", quantity: float = 1, addons: list[str] | None = None
     ) -> Macros:
@@ -125,7 +123,7 @@ class FoodDB:
         for a in addons or []:
             if a in self.addons:
                 total = total + self.addons[a].macros
-        # Negative add-ons ("less rice") can't take a nutrient below zero.
+        # "less rice" can't go below zero
         return Macros(**{k: max(v, 0.0) for k, v in total.model_dump().items()})
 
     def allergens_of(self, dish: Dish, addons: list[str] | None = None) -> set[str]:
@@ -136,7 +134,7 @@ class FoodDB:
         return out
 
 
-LIVE_DISHES = "hpb_cache/live_dishes.csv"  # dishes added at runtime by the HPB live fallback
+LIVE_DISHES = "hpb_cache/live_dishes.csv"  # dishes found live on HPB
 
 
 def _read_dishes(path: Path) -> list[Dish]:
@@ -207,7 +205,7 @@ DISH_FIELDS = ["id", "name", "aliases", "category", "unit", "serving_desc", "ser
 
 
 def save_live_dish(d: Dish, data_dir: Path | None = None) -> None:
-    """Persist a dish found by the HPB live fallback so logged entries still resolve after a restart."""
+    """Save a dish found live on HPB so it's still there after a restart."""
     path = Path(data_dir or config.DATA_DIR) / LIVE_DISHES
     path.parent.mkdir(parents=True, exist_ok=True)
     new = not path.exists()
